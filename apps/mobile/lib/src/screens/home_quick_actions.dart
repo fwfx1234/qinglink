@@ -8,9 +8,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../app/routes.dart';
+import '../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
 import '../utils/app_dialogs.dart';
 import '../utils/remote_actions.dart';
+import '../utils/snackbar_extension.dart';
 import '../widgets/app_ui.dart';
 import 'ir/tv_quick_panel.dart';
 
@@ -50,7 +52,7 @@ class HomeQuickActionsSection extends ConsumerWidget {
             onTap: () => onShortcut(label),
           ),
         ),
-        _pointerTile(context),
+        _pointerTile(context, ref),
       ],
     );
   }
@@ -121,14 +123,27 @@ class HomeQuickActionsSection extends ConsumerWidget {
   }
 
   /// 指针控制入口。
-  _QuickTile _pointerTile(BuildContext context) {
+  ///
+  /// 只要连上电脑就允许进入：PC 锁屏时正需要控制页的键盘输入解锁密码，
+  /// 原来用 `ready`（要求未锁屏）会把这个入口禁用，用户点了没有任何反应。
+  _QuickTile _pointerTile(BuildContext context, WidgetRef ref) {
     return _QuickTile(
       icon: Icons.mouse_rounded,
       label: '控制',
       tone: context.palette.violet,
-      enabled: ready,
-      onTap: () => context.push(AppRoutes.mouse),
+      enabled: online,
+      onTap: () => _openMouseControl(context, ref),
     );
+  }
+
+  /// 打开控制页。认证态在连接过程中会短暂回退，这里先确认再跳，
+  /// 避免被路由守卫弹回首页而让用户以为按钮失效。
+  void _openMouseControl(BuildContext context, WidgetRef ref) {
+    if (!ref.read(connectionProvider).isAuthenticated) {
+      context.showWarningSnackBar('尚未连接电脑，请稍后再试');
+      return;
+    }
+    context.push(AppRoutes.mouse);
   }
 }
 

@@ -19,6 +19,7 @@ import '../widgets/active_window.dart';
 import '../widgets/app_ui.dart';
 import 'mouse_keyboard/clipboard_action_buttons.dart';
 import 'mouse_keyboard/connection_status_bar.dart';
+import 'mouse_keyboard/full_keyboard_panel.dart';
 import 'mouse_keyboard/keyboard_entry_button.dart';
 import 'mouse_keyboard/keyboard_ime_bridge.dart';
 import 'mouse_keyboard/keyboard_sheet_presenter.dart';
@@ -236,6 +237,17 @@ class _MouseKeyboardScreenState extends ConsumerState<MouseKeyboardScreen>
     _mouseCommands.pressLeft();
   }
 
+  /// 打开完整虚拟键盘面板：所有键最终走 `sendShortcut` → `key_event`，
+  /// 由 [_runCommand] 统一处理未连接与发送失败。
+  Future<void> _showFullKeyboardSheet() {
+    return showFullKeyboardSheet(
+      context,
+      onSend: (label) => unawaited(
+        _runCommand(() => ref.read(inputControllerProvider).sendShortcut(label)),
+      ),
+    );
+  }
+
   /// 发送剪贴板动作（复制/粘贴/全选），并给出明确的成功或失败反馈。
   Future<void> _sendClipboardAction(ClipboardAction action) async {
     final sent = await _runCommand(
@@ -379,6 +391,11 @@ class _MouseKeyboardScreenState extends ConsumerState<MouseKeyboardScreen>
                     compact: true,
                     enabled: isReady && _keyboardSheet == null,
                     onPressed: _showKeyboardSheet,
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  FullKeyboardEntryButton(
+                    enabled: isReady,
+                    onPressed: () => unawaited(_showFullKeyboardSheet()),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
