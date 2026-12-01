@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/process_info.dart';
-import '../providers/auth_provider.dart';
+import '../providers/feature_facades.dart';
 import '../providers/process_controller.dart';
 import '../providers/process_icon_controller.dart';
 import '../theme/app_theme.dart';
@@ -60,10 +60,7 @@ class _ProcessesTabState extends ConsumerState<ProcessesTab>
     ref.read(processIconControllerProvider.notifier).clearFailures();
     ref
         .read(processControllerProvider.notifier)
-        .refresh(
-          search: _query.isEmpty ? null : _query,
-          filter: _filter,
-        );
+        .refresh(search: _query.isEmpty ? null : _query, filter: _filter);
   }
 
   void _setFilter(String filter) {
@@ -80,10 +77,7 @@ class _ProcessesTabState extends ConsumerState<ProcessesTab>
     _searchDebounce = Timer(const Duration(milliseconds: 300), () {
       ref
           .read(processControllerProvider.notifier)
-          .refresh(
-            search: _query.isEmpty ? null : _query,
-            filter: _filter,
-          );
+          .refresh(search: _query.isEmpty ? null : _query, filter: _filter);
     });
   }
 
@@ -98,16 +92,13 @@ class _ProcessesTabState extends ConsumerState<ProcessesTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    final isAuthenticated = ref.watch(
-      connectionProvider.select((state) => state.isAuthenticated),
-    );
     final processState = ref.watch(processControllerProvider);
     final processes = processState.items;
     final isLoading = processState.loading;
     final processHasMore = processState.hasMore;
 
-    if (!isAuthenticated) {
-      return const UnconnectedState();
+    if (!ref.watch(connectionReadyProvider)) {
+      return const UnconnectedState(message: '进程信息需要连接电脑后才能读取');
     }
 
     return Scaffold(
@@ -231,7 +222,11 @@ class _ProcessList extends StatelessWidget {
       final group = process.group ?? 'background';
       if (blocks.isEmpty || blocks.last.key != group) {
         blocks.add(
-          _ProcessGroup(key: group, label: _groupLabel(group), items: [process]),
+          _ProcessGroup(
+            key: group,
+            label: _groupLabel(group),
+            items: [process],
+          ),
         );
       } else {
         blocks.last.items.add(process);
@@ -264,9 +259,7 @@ class _ProcessList extends StatelessWidget {
           ),
         Expanded(
           child: isLoading && processes.isEmpty
-              ? const Center(
-                  child: CircularProgressIndicator(),
-                )
+              ? const Center(child: CircularProgressIndicator())
               : processes.isEmpty
               ? EmptyState(
                   icon: Icons.check_circle_outline_rounded,

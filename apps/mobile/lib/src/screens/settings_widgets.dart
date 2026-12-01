@@ -55,16 +55,18 @@ class SettingsSectionLabel extends StatelessWidget {
   }
 }
 
-/// 电源四宫格：睡眠 / 锁屏 / 重启 / 关机。
+/// 电源四宫格：睡眠 / 锁屏 / 重启 / 关机。未连接电脑时置灰且不可点。
 class SettingsPowerTiles extends StatelessWidget {
   const SettingsPowerTiles({
     super.key,
+    required this.enabled,
     required this.onSleep,
     required this.onLock,
     required this.onRestart,
     required this.onShutdown,
   });
 
+  final bool enabled;
   final VoidCallback onSleep;
   final VoidCallback onLock;
   final VoidCallback onRestart;
@@ -88,34 +90,37 @@ class SettingsPowerTiles extends StatelessWidget {
               builder: (context) {
                 // 关机是危险项：浅红底 + 红描边 + 红字，与主操作区分。
                 final danger = i == tiles.length - 1;
-                return AppCard(
-                  minHeight: 96,
-                  radius: AppRadius.md,
-                  padding: EdgeInsets.zero,
-                  color: danger ? palette.dangerTint : null,
-                  borderColor: danger
-                      ? palette.danger.withValues(alpha: 0.32)
-                      : null,
-                  onTap: tiles[i].$3,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        tiles[i].$1,
-                        size: 22,
-                        color: danger ? palette.danger : palette.textPrimary,
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      Text(
-                        tiles[i].$2,
-                        style: AppText.label.copyWith(
-                          color: danger
-                              ? palette.danger
-                              : palette.textPrimary,
-                          fontWeight: FontWeight.w600,
+                return Opacity(
+                  opacity: enabled ? 1 : 0.4,
+                  child: AppCard(
+                    minHeight: 96,
+                    radius: AppRadius.md,
+                    padding: EdgeInsets.zero,
+                    color: danger ? palette.dangerTint : null,
+                    borderColor: danger
+                        ? palette.danger.withValues(alpha: 0.32)
+                        : null,
+                    onTap: enabled ? tiles[i].$3 : null,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          tiles[i].$1,
+                          size: 22,
+                          color: danger ? palette.danger : palette.textPrimary,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: AppSpacing.md),
+                        Text(
+                          tiles[i].$2,
+                          style: AppText.label.copyWith(
+                            color: danger
+                                ? palette.danger
+                                : palette.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -221,12 +226,11 @@ class SettingsRowDivider extends StatelessWidget {
 }
 
 /// 连接信息的只读键值行。
+///
+/// 自带 16 的水平内边距与 [SettingsRow] 保持一致，卡片容器不要再补 padding：
+/// 两张行混排在同一张卡片里时，左右边界必须落在同一条竖线上。
 class SettingsValueRow extends StatelessWidget {
-  const SettingsValueRow({
-    super.key,
-    required this.label,
-    required this.value,
-  });
+  const SettingsValueRow({super.key, required this.label, required this.value});
 
   final String label;
   final String value;
@@ -234,8 +238,12 @@ class SettingsValueRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 15),
+    return Container(
+      constraints: const BoxConstraints(minHeight: AppMetrics.listRow),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppMetrics.cardPadding,
+        vertical: AppSpacing.md,
+      ),
       child: Row(
         children: [
           Text(label, style: AppText.body.copyWith(color: palette.textMuted)),

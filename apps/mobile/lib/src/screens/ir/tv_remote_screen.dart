@@ -49,7 +49,7 @@ class TvRemoteScreen extends ConsumerWidget {
     final state = ref.read(irRemoteProvider);
     final selected = await showAppSheet<String>(
       context,
-        builder: (sheetContext) => Container(
+      builder: (sheetContext) => Container(
         padding: EdgeInsets.fromLTRB(
           AppSpacing.xl,
           AppSpacing.md,
@@ -83,7 +83,8 @@ class TvRemoteScreen extends ConsumerWidget {
                     ? palette.brand
                     : palette.textMuted,
                 title: profile.name,
-                subtitle: '${profile.commands.length} 个按键'
+                subtitle:
+                    '${profile.commands.length} 个按键'
                     '${profile.builtin ? ' · 内置' : ''}',
                 trailing: profile.id == state.activeProfile?.id
                     ? Icon(
@@ -178,7 +179,7 @@ class TvRemoteScreen extends ConsumerWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        '未检测到手机红外发射器，按键只会走电脑端转发',
+                        '未检测到手机红外发射器，当前无法发送按键（本机遥控依赖手机红外硬件）',
                         style: AppText.tiny.copyWith(color: palette.warn),
                       ),
                     ),

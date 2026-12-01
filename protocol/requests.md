@@ -143,7 +143,7 @@
 | `get_launcher_icon` | `id`(string，必填) | `launcher_icon`(`LauncherIcon`) | — | 无错误分支；未命中时 `icon_base64` 省略，客户端保留占位图 |
 | `refresh_scanner_app_icon` | `id`(string，必填)、`icon_path`(string，可选) | `icon_update`(`IconUpdate`) / `error` | `ICON_UPDATE_FAILED` | 省略 `icon_path` 时重跑自动解析链 |
 | `list_scanner_app_icons` | `id`(string，必填) | `icon_candidates`(`IconCandidates`) / `error` | `NOT_FOUND` | 条目不存在时返回 `NOT_FOUND` |
-| `set_scanner_app_icon` | `id`(string，必填)、`icon_path`(string，可选) | `icon_update`(`IconUpdate`) / `error` | `ICON_UPDATE_FAILED` | `icon_path` 为 `null` / 省略表示清除覆盖并恢复自动解析 |
+| `set_scanner_app_icon` | `id`(string，必填)、`icon_path`(string，可选)、`image_base64`(string，可选) | `icon_update`(`IconUpdate`) / `error` | `ICON_UPDATE_FAILED`、`INVALID_ICON` | `icon_path` 为 `null` / 省略且无 `image_base64` 表示清除覆盖并恢复自动解析；`image_base64` 是手机相册里的位图（png / jpg 的 base64），与 `icon_path` 同时给出时以它为准，无法解码或超出单帧预算时回 `INVALID_ICON`。上传图在 PC 上没有对应文件，落库会清空 `icon_path` 并把来源记成 `manual`。见 v2.md「手机上传图片当图标」 |
 | `get_icon_preview` | `path`(string，必填) | `icon_preview`(`IconPreview`) | — | 无错误分支；类型不支持、文件不存在、大小为 0 或超过 16 MiB 时 `icon_base64` 省略，不是错误。见 v2.md「图标预览」 |
 | `list_blocked_scanner_apps` | — | `blocked_launcher_items`(`BlockedLauncherItems`) / `error` | `LIST_FAILED` | 整表返回，按名称排序 |
 | `refresh_launcher_catalog` | `kind`(string，默认空) | `success`(`Success`) / `error` | `GAME_ACTIVE`、`SCAN_START_FAILED` | 异步扫描，`success` 只表示线程已启动；`kind` 只认 `game`，其余（含缺省空串）一律按 `app`；游戏运行中返回 `GAME_ACTIVE` |

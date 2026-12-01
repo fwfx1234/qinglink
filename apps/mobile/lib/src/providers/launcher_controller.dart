@@ -56,6 +56,24 @@ class LauncherController {
       'id': id,
       if (iconPath != null && iconPath.trim().isNotEmpty) 'icon_path': iconPath.trim(),
     }, timeout: const Duration(seconds: 30));
+    return _iconUpdate(response);
+  }
+
+  /// 用手机相册里的图片替换条目图标；服务端会规范化成 128×128 并落库。
+  ///
+  /// 载荷由 `encodeIconPayload` 压过，调用方不要直接传原图：控制通道单帧上限
+  /// 是 128 KiB，超限的连接会被直接断开而不是回错误码。
+  Future<IconUpdateResult> setUploadedIcon(String id, String imageBase64) async {
+    final response = await _bus.request({
+      'type': 'set_scanner_app_icon',
+      'id': id,
+      'image_base64': imageBase64,
+    }, timeout: const Duration(seconds: 30));
+    return _iconUpdate(response);
+  }
+
+  /// 图标变更响应的共同解析；形状不符时按"没有图标"处理，由调用方提示。
+  IconUpdateResult _iconUpdate(Map<String, dynamic> response) {
     final data = response['data'];
     if (data is Map) {
       return IconUpdateResult.fromJson(Map<String, dynamic>.from(data));

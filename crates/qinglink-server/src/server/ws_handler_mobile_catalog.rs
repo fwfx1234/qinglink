@@ -16,10 +16,10 @@ pub(super) fn handle(
         WsClientRequest::GetRecentLauncherItems { kind } => handle_recent_items(state, kind),
         WsClientRequest::GetLauncherIcon { id } => handle_launcher_icon(state, id),
         // === Per-entry icon management ===
-        WsClientRequest::RefreshScannerAppIcon { id, icon_path }
-        | WsClientRequest::SetScannerAppIcon { id, icon_path } => {
+        WsClientRequest::RefreshScannerAppIcon { id, icon_path } => {
             handle_icon_update(state, id, icon_path.as_deref())
         }
+        WsClientRequest::SetScannerAppIcon(query) => handle_icon_set(state, query),
         WsClientRequest::ListScannerAppIcons { id } => handle_icon_candidates(state, id),
         WsClientRequest::GetIconPreview(query) => handle_icon_preview(&query.path),
         // === Blocked entries ===
@@ -81,6 +81,31 @@ fn handle_icon_update(state: &AppState, id: &str, icon_path: Option<&str>) -> Ws
         Err(error) => {
             WsServerMessage::Response(WsServerResponse::error("ICON_UPDATE_FAILED", &error))
         }
+    }
+}
+
+/// 持久化用户指定的图标：优先用手机上传的位图，其次用 PC 上的文件路径。
+///
+/// 两者都为空是合法请求，含义与"重新扫描图标"一致——清除手动覆盖后回到自动来源链。
+fn handle_icon_set(
+    state: &AppState,
+    query: &crate::protocol::requests::SetIconQuery,
+) -> WsServerMessage {
+    let uploaded = query
+        .image_base64
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match uploaded {
+        Some(payload) => {
+            match crate::server::icon_service::store_uploaded_image(state, &query.id, payload) {
+                Ok(update) => WsServerMessage::Response(WsServerResponse::IconUpdate(update)),
+                Err(error) => {
+                    WsServerMessage::Response(WsServerResponse::error("INVALID_ICON", &error))
+                }
+            }
+        }
+        None => handle_icon_update(state, &query.id, query.icon_path.as_deref()),
     }
 }
 

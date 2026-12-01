@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>轻联需要访问局域网以发现和连接你的 PC。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>轻联需要读取你选择的图片，把它作为 PC 上应用或游戏的图标。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

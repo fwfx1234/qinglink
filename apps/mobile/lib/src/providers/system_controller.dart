@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -94,9 +96,27 @@ class SystemState {
 }
 
 class SystemController extends StateNotifier<SystemState> {
-  SystemController(this._bus) : super(const SystemState());
+  SystemController(this._bus) : super(const SystemState()) {
+    // 前台窗口变化由服务端主动推送，界面不应等到进页面/下拉刷新才更新。
+    _eventSubscription = _bus.events.listen(_onServerEvent);
+  }
 
   final RemoteCommandBus _bus;
+  late final StreamSubscription<Map<String, dynamic>> _eventSubscription;
+
+  /// 主通道事件里只有前台窗口变化需要即时落到界面 state。
+  void _onServerEvent(Map<String, dynamic> event) {
+    if (event['type'] != 'foreground_changed') return;
+    final foreground = WsEventAdapter.parseForegroundChanged(event);
+    // 事件不带焦点文本，避免把上一个窗口的输入内容残留到新窗口的基线里。
+    if (foreground != null) state = state.copyWith(foreground: foreground);
+  }
+
+  @override
+  void dispose() {
+    unawaited(_eventSubscription.cancel());
+    super.dispose();
+  }
 
   Future<void> refreshStatus() async {
     try {
@@ -178,7 +198,10 @@ class SystemController extends StateNotifier<SystemState> {
       );
     } catch (error, stackTrace) {
       debugPrint('refreshDisplays failed: $error\n$stackTrace');
-      state = state.copyWith(displaysLoading: false, displayError: _displayErrorText(error));
+      state = state.copyWith(
+        displaysLoading: false,
+        displayError: _displayErrorText(error),
+      );
     }
   }
 
@@ -237,12 +260,18 @@ class SystemController extends StateNotifier<SystemState> {
   Future<void> setVolume(int percent) async {
     final value = percent.clamp(0, 100).toInt();
     await _bus.request({'type': 'set_volume', 'percent': value});
-    state = state.copyWith(volume: (state.volume ?? const VolumeStatus(percent: 0, muted: false)).copyWith(percent: value));
+    state = state.copyWith(
+      volume: (state.volume ?? const VolumeStatus(percent: 0, muted: false))
+          .copyWith(percent: value),
+    );
   }
 
   Future<void> setMuted(bool muted) async {
     await _bus.request({'type': 'set_muted', 'muted': muted});
-    state = state.copyWith(volume: (state.volume ?? const VolumeStatus(percent: 0, muted: false)).copyWith(muted: muted));
+    state = state.copyWith(
+      volume: (state.volume ?? const VolumeStatus(percent: 0, muted: false))
+          .copyWith(muted: muted),
+    );
   }
 
   Future<void> setAudioOutput(String deviceId) async {
@@ -344,5 +373,5 @@ class SystemController extends StateNotifier<SystemState> {
 
 final systemControllerProvider =
     StateNotifierProvider<SystemController, SystemState>((ref) {
-  return SystemController(ref.watch(remoteCommandBusProvider));
-});
+      return SystemController(ref.watch(remoteCommandBusProvider));
+    });

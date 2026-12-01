@@ -49,7 +49,7 @@ class HomeCommonAppsSection extends StatelessWidget {
                 ),
         ),
         if (apps.isEmpty)
-          _EmptyApps(onTap: onOpenLibrary)
+          _EmptyApps(offline: !online, onTap: onOpenLibrary)
         else
           GridView.builder(
             padding: EdgeInsets.zero,
@@ -78,8 +78,10 @@ class HomeCommonAppsSection extends StatelessWidget {
 }
 
 /// 没有置顶应用时的空态：一行说明 + 去库里的入口。
+/// 离线时数据本来就读不到，只给说明，不引导去同样离线的库页。
 class _EmptyApps extends StatelessWidget {
-  const _EmptyApps({this.onTap});
+  const _EmptyApps({required this.offline, this.onTap});
+  final bool offline;
   final VoidCallback? onTap;
 
   @override
@@ -96,23 +98,31 @@ class _EmptyApps extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              '还没有常用应用',
+              offline ? '常用应用保存在电脑上，连接后显示' : '还没有常用应用',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppText.meta.copyWith(color: palette.textMuted),
             ),
           ),
-          TextButton(
-            onPressed: onTap,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('去库里添加', style: AppText.label.copyWith(color: palette.brand)),
-                const SizedBox(width: 4),
-                Icon(Icons.north_east_rounded, size: 14, color: palette.brand),
-              ],
+          if (!offline)
+            TextButton(
+              onPressed: onTap,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '去库里添加',
+                    style: AppText.label.copyWith(color: palette.brand),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.north_east_rounded,
+                    size: 14,
+                    color: palette.brand,
+                  ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );

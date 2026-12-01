@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 use super::{
-    IconPreviewQuery, ProcessIconQuery, ProcessListQuery, UpdateScannerAppQuery,
+    IconPreviewQuery, ProcessIconQuery, ProcessListQuery, SetIconQuery, UpdateScannerAppQuery,
     WindowSwitchDirection, default_bool_true, default_page, default_page_size,
     default_process_filter, default_process_sort,
 };
@@ -257,14 +257,8 @@ pub enum WsClientRequest {
         /// 启动器条目 ID。
         id: String,
     },
-    /// Persist an explicit icon file (`None` clears the override) and re-resolve.
-    SetScannerAppIcon {
-        /// 启动器条目 ID。
-        id: String,
-        /// 显式指定的图标文件路径，`None` 表示清除覆盖并恢复自动解析。
-        #[serde(default)]
-        icon_path: Option<String>,
-    },
+    /// 持久化用户指定的图标：PC 上的文件，或手机上传的位图。
+    SetScannerAppIcon(SetIconQuery),
     /// 预览 PC 上某个图标文件，供手机在文件浏览器里挑选时显示缩略图。
     GetIconPreview(IconPreviewQuery),
     /// List the entries the user blocked, so they can be restored.

@@ -195,7 +195,9 @@ class _MouseKeyboardScreenState extends ConsumerState<MouseKeyboardScreen>
         _error = null;
       });
     }
-    final connected = await ref.read(connectionProvider.notifier).waitUntilReady();
+    final connected = await ref
+        .read(connectionProvider.notifier)
+        .waitUntilReady();
     if (!mounted) return;
     setState(() {
       _connecting = false;
@@ -243,7 +245,9 @@ class _MouseKeyboardScreenState extends ConsumerState<MouseKeyboardScreen>
     return showFullKeyboardSheet(
       context,
       onSend: (label) => unawaited(
-        _runCommand(() => ref.read(inputControllerProvider).sendShortcut(label)),
+        _runCommand(
+          () => ref.read(inputControllerProvider).sendShortcut(label),
+        ),
       ),
     );
   }
@@ -372,7 +376,7 @@ class _MouseKeyboardScreenState extends ConsumerState<MouseKeyboardScreen>
               ),
               if (_error != null) ErrorTextLine(message: _error!),
               const SizedBox(height: AppSpacing.md),
-              // 触控区撑满剩余空间，窗口卡与底部三键固定在拇指区。
+              // 触控区撑满剩余空间，窗口卡与底部按键（全键盘 / 复制 / 粘贴 / 输入文字）固定在拇指区。
               Expanded(
                 child: TouchpadSection(
                   controller: _touchpad,
@@ -387,12 +391,6 @@ class _MouseKeyboardScreenState extends ConsumerState<MouseKeyboardScreen>
               const SizedBox(height: AppSpacing.md),
               Row(
                 children: [
-                  KeyboardEntryButton(
-                    compact: true,
-                    enabled: isReady && _keyboardSheet == null,
-                    onPressed: _showKeyboardSheet,
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
                   FullKeyboardEntryButton(
                     enabled: isReady,
                     onPressed: () => unawaited(_showFullKeyboardSheet()),

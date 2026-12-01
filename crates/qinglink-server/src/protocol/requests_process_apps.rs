@@ -58,6 +58,22 @@ pub struct IconPreviewQuery {
     pub path: String,
 }
 
+/// 设置条目图标的查询参数。
+///
+/// 手机有两种图源：PC 上的文件路径，以及手机相册里的图片（base64 位图）。
+/// 两者互斥，同时给出时以位图为准，因为它是用户刚刚主动选中的那一张。
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetIconQuery {
+    /// 条目唯一标识。
+    pub id: String,
+    /// 显式指定的图标文件路径；与 `image_base64` 都为空表示清除覆盖。
+    #[serde(default)]
+    pub icon_path: Option<String>,
+    /// 手机上传的位图（png / jpg 的 base64），缺省表示不使用上传图。
+    #[serde(default)]
+    pub image_base64: Option<String>,
+}
+
 fn default_page() -> usize {
     0
 }

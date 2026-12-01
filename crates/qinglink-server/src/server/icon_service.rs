@@ -83,6 +83,33 @@ pub fn resolve_and_store(
     })
 }
 
+/// 把手机上传的图片存成条目图标。
+///
+/// 手机看不到 PC 的文件系统，用户只能从相册里挑一张图。上传的位图在 PC 上没有
+/// 对应文件，所以写入时**故意清空 `icon_path`**：留着旧路径会让下一次自动回填按
+/// 旧文件把用户刚选的图案覆盖回去。来源记 `manual`（与在 PC 上手选文件同义），
+/// 想退回自动解析就让客户端发一次不带任何图源的同名请求。
+///
+/// # Errors
+/// 条目不存在，或载荷不是图标管线能解码的位图（格式不支持、体积超限、全透明）时返回 `Err`。
+pub fn store_uploaded_image(
+    state: &AppState,
+    id: &str,
+    payload: &str,
+) -> Result<IconUpdateResponse, String> {
+    let entry = find_entry(state, id)?;
+    let icon = crate::platform::base64_image_to_icon_base64(payload)
+        .filter(|icon| icon_fits_budget(icon))
+        .ok_or_else(|| "图片无法解析，请换一张 png / jpg 图片".to_string())?;
+    persist(state, &entry.id, Some(icon.as_str()), "manual", None)?;
+    Ok(IconUpdateResponse {
+        id: entry.id,
+        icon_base64: Some(icon),
+        source: "manual".to_string(),
+        icon_path: None,
+    })
+}
+
 /// Icon files a user can choose from for one entry.
 ///
 /// # Errors

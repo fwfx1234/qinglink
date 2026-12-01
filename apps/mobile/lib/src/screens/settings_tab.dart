@@ -21,6 +21,7 @@ import '../app/routes.dart';
 import '../models/auth.dart';
 import '../providers/app_version_provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/feature_facades.dart';
 import '../providers/power_controller.dart';
 import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
@@ -161,10 +162,10 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final palette = context.palette;
     final settings = ref.watch(settingsProvider);
     final authState = ref.watch(connectionProvider);
+    final online = ref.watch(connectionReadyProvider);
     final protocol = _protocolVersion(authState.discoveredDevices, settings);
     final versionAsync = ref.watch(appVersionProvider);
-    final versionLabel =
-        versionAsync.valueOrNull?.displayVersion ?? '未知';
+    final versionLabel = versionAsync.valueOrNull?.displayVersion ?? '未知';
 
     return Scaffold(
       backgroundColor: palette.background,
@@ -178,9 +179,10 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
           ),
           children: [
             SettingsNavBar(onBack: () => Navigator.of(context).maybePop()),
-            const SettingsSectionLabel('电源'),
+            const SettingsSectionLabel('电源（需要连接电脑）'),
             const SizedBox(height: AppSpacing.sm),
             SettingsPowerTiles(
+              enabled: online,
               onSleep: () => confirmPowerAction(context, ref, 'sleep'),
               onLock: () => _runRemoteAction(
                 context,
@@ -251,12 +253,12 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
             const SizedBox(height: AppSpacing.xl),
             const SettingsSectionLabel('连接信息'),
             const SizedBox(height: AppSpacing.sm),
+            // 内边距交给每一种行自己持有（SettingsRow / SettingsValueRow 都带
+            // 16 的水平内边距），卡片本身不再加 padding，否则标题行会被叠成 32，
+            // 与只读键值行、分隔线对不齐。
             AppCard(
               radius: AppRadius.lg,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppMetrics.cardPadding,
-                vertical: AppSpacing.xs,
-              ),
+              padding: EdgeInsets.zero,
               child: Column(
                 children: [
                   SettingsRow(
@@ -268,10 +270,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     onTap: _rediscover,
                   ),
                   const SettingsRowDivider(),
-                  SettingsValueRow(
-                    label: '设备',
-                    value: _deviceLabel(settings),
-                  ),
+                  SettingsValueRow(label: '设备', value: _deviceLabel(settings)),
                   const SettingsRowDivider(),
                   SettingsValueRow(
                     label: '地址',
@@ -294,11 +293,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
-            if (authState.isAuthenticated)
-              SettingsDangerButton(
-                label: '断开当前连接',
-                onPressed: _disconnect,
-              ),
+            if (online)
+              SettingsDangerButton(label: '断开当前连接', onPressed: _disconnect),
             const SizedBox(height: AppSpacing.md),
             Center(
               child: TextButton(

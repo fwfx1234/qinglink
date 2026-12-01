@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../models/app_info.dart';
 import '../providers/launcher_controller.dart';
 import '../theme/app_theme.dart';
+import '../utils/icon_upload_image.dart';
 import '../utils/snackbar_extension.dart';
 import 'app_icon.dart';
 import 'app_ui.dart';
 import 'file_picker_sheet.dart';
 import 'icon_candidate_section.dart';
 import 'icon_picker_pc_section.dart';
+import 'icon_picker_upload_section.dart';
 import 'app_sheet.dart';
 
 /// 图标来源的中文说明。`shell` 意味着只拿到系统默认图标，通常就是"图标不对"。
@@ -78,6 +81,9 @@ class _IconPickerSheet extends ConsumerStatefulWidget {
 class _IconPickerSheetState extends ConsumerState<_IconPickerSheet> {
   /// 在 PC 上选好、还没应用的图片文件路径。
   String? _pickedPath;
+
+  /// 在手机上选好、还没上传的图标载荷（已压缩的 base64 PNG）。
+  String? _uploadPayload;
   List<IconCandidate> _candidates = const [];
   bool _loading = true;
   bool _busy = false;
@@ -193,6 +199,14 @@ class _IconPickerSheetState extends ConsumerState<_IconPickerSheet> {
                 onUse: (path) => _apply(iconPath: path),
               ),
               const SizedBox(height: 16),
+              SectionHeading(title: '用手机里的图片'),
+              IconPickerUploadSection(
+                payloadBase64: _uploadPayload,
+                busy: _busy,
+                onPick: _pickFromPhone,
+                onApply: _applyUploaded,
+              ),
+              const SizedBox(height: 16),
               SectionHeading(title: '浏览 PC 上的图片'),
               IconPickerPcSection(
                 pickedPath: _pickedPath,
@@ -229,6 +243,48 @@ class _IconPickerSheetState extends ConsumerState<_IconPickerSheet> {
     if (path == null) return;
     final ok = await _apply(iconPath: path);
     if (ok && mounted) setState(() => _pickedPath = null);
+  }
+
+  /// 打开手机相册挑一张图，压好后只留在本地，等用户点"上传"。
+  Future<void> _pickFromPhone() async {
+    try {
+      final payload = await pickUploadedIconPayload(ImagePicker());
+      if (!mounted || payload == null) return;
+      setState(() => _uploadPayload = payload);
+    } catch (error) {
+      if (!mounted) return;
+      context.showErrorSnackBar('$error');
+    }
+  }
+
+  /// 把手机上的图片上传成图标。服务端规范化后落库，PC 与其它客户端立刻一致。
+  Future<void> _applyUploaded() async {
+    final payload = _uploadPayload;
+    if (payload == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await ref
+          .read(launcherControllerProvider)
+          .setUploadedIcon(widget.item.id, payload);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _revision += 1;
+        _source = result.source;
+        if (result.iconBase64 != null) _uploadPayload = null;
+      });
+      if (result.iconBase64 == null) {
+        context.showWarningSnackBar('PC 没能解析这张图，换一张试试');
+      } else {
+        widget.tracker.changed = true;
+        context.showSuccessSnackBar('图标已换成手机上传的图片');
+      }
+      await _loadCandidates();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      context.showErrorSnackBar('上传图标失败: $error');
+    }
   }
 }
 

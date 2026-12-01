@@ -64,7 +64,7 @@
 | --- | --- | --- |
 | `apps/mobile/lib/src/screens/scan_folder_screen.dart` | 659 | 500 |
 | `apps/mobile/lib/src/screens/pairing_screen.dart` | 650 | 500 |
-| `crates/qinglink-server/src/protocol/requests_ws.rs` | 535 | 500 |
+| `crates/qinglink-server/src/protocol/requests_ws.rs` | 529 | 500 |
 
 行数按 §2.1 的口径统计：`tests/`、`*_test.*` 与生成目录不计入。
 

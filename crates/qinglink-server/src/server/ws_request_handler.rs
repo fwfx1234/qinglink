@@ -270,7 +270,7 @@ fn route_catalog_request(
         | WsClientRequest::GetLauncherIcon { .. }
         | WsClientRequest::RefreshScannerAppIcon { .. }
         | WsClientRequest::ListScannerAppIcons { .. }
-        | WsClientRequest::SetScannerAppIcon { .. }
+        | WsClientRequest::SetScannerAppIcon(..)
         | WsClientRequest::GetIconPreview(..)
         | WsClientRequest::ListBlockedScannerApps
         | WsClientRequest::RefreshLauncherCatalog { .. } => {

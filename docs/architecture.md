@@ -355,6 +355,11 @@ apps/desktop/src/
   同样不回填（它的 `Value` 里可能混着占位提示、UIA 无法区分）；纯 `<input>` / `<textarea>`
   是叶子节点，浏览器地址栏、搜索框与普通表单照旧回填。服务进程在 Session 0 下经会话代理
   读取，普通桌面进程直接读本会话。
+  前台窗口切换由 `service/window_monitor.rs` 在变化边沿广播 `foreground_changed`（不带
+  `focus_text`）：移动端 `SystemController` 订阅主通道事件并写入 `foreground`，首页 Dock
+  与控制页窗口卡据此实时刷新，不再依赖进页面/下拉刷新时的 `get_foreground` 拉取。窗口
+  操作（最小化/最大化/关闭）用的 `hwnd` 也取自这份 state，因此事件及时到达同样避免操作到
+  旧窗口。键盘面板的输入框基线仍每次单独请求 `get_foreground`，不使用事件里的旧值。
 - 物理鼠标按键状态由 `service/input_state_monitor.rs` 的后台线程每 250ms 轮询
   `GetAsyncKeyState`，仅在变化时广播 `input_state` 事件，并每 10 秒补发一次让后连上来的
   客户端也能对齐。

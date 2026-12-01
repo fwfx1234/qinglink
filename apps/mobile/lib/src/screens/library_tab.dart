@@ -15,8 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/app_info.dart';
-import '../providers/auth_provider.dart';
 import '../providers/favorites_controller.dart';
+import '../providers/feature_facades.dart';
 import '../providers/launcher_controller.dart';
 import '../providers/library_controller.dart';
 import '../providers/settings_provider.dart';
@@ -65,7 +65,9 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     final state = ref.read(libraryControllerProvider);
     if (state.loadingMore || state.loading) return;
     if (!state.hasMore) return;
-    ref.read(libraryControllerProvider.notifier).refresh(kind: kind, append: true);
+    ref
+        .read(libraryControllerProvider.notifier)
+        .refresh(kind: kind, append: true);
   }
 
   @override
@@ -101,7 +103,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     await ref.read(favoritesProvider.notifier).refresh();
     final kind = _filter.serverKind;
     await Future.wait([
-      if (kind != null) ref.read(libraryControllerProvider.notifier).refresh(kind: kind),
+      if (kind != null)
+        ref.read(libraryControllerProvider.notifier).refresh(kind: kind),
       ref.read(libraryControllerProvider.notifier).refreshRecent(),
     ]);
   }
@@ -244,8 +247,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    if (!ref.watch(connectionProvider.select((state) => state.isAuthenticated))) {
-      return const UnconnectedState();
+    if (!ref.watch(connectionReadyProvider)) {
+      return const UnconnectedState(message: '应用列表保存在电脑上，连接后可查看');
     }
     // Keep the library isolated from high-frequency connection/foreground
     // updates. Watching the whole remote state rebuilds every visible row on

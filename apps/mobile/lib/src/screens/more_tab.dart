@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../providers/auth_provider.dart';
+import '../providers/feature_facades.dart';
 import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
 import '../utils/snackbar_extension.dart';
@@ -22,7 +23,8 @@ class MoreTab extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = context.palette;
     final settings = ref.watch(settingsProvider);
-    final connected = ref.watch(connectionProvider.select((s) => s.isAuthenticated));
+    // 用实时链路状态而不是粘滞的认证状态：PC 关机后不应再显示「已连接」。
+    final connected = ref.watch(connectionReadyProvider);
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         AppMetrics.pagePadding,
@@ -49,6 +51,7 @@ class MoreTab extends ConsumerWidget {
                 icon: Icons.monitor_heart_outlined,
                 tone: AppColors.red,
                 title: '进程管理',
+                subtitle: connected ? null : '需要连接电脑',
                 onTap: connected
                     ? () => _push(context, const ProcessesTab())
                     : null,
@@ -57,6 +60,7 @@ class MoreTab extends ConsumerWidget {
                 icon: Icons.tune_rounded,
                 tone: AppColors.slate,
                 title: '控制中心',
+                subtitle: connected ? null : '需要连接电脑',
                 onTap: connected
                     ? () => _push(context, const ControlCenterScreen())
                     : null,
@@ -175,7 +179,7 @@ class _DeviceSummary extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      connected ? '已连接' : '已关机',
+                      connected ? '已连接' : '未连接电脑',
                       style: AppText.meta.copyWith(color: palette.textMuted),
                     ),
                   ],
@@ -199,6 +203,7 @@ class _MenuRow extends StatelessWidget {
     required this.icon,
     required this.tone,
     required this.title,
+    this.subtitle,
     this.onTap,
     this.isLast = false,
   });
@@ -206,6 +211,7 @@ class _MenuRow extends StatelessWidget {
   final IconData icon;
   final Color tone;
   final String title;
+  final String? subtitle;
   final VoidCallback? onTap;
   final bool isLast;
 
@@ -214,6 +220,7 @@ class _MenuRow extends StatelessWidget {
     final palette = context.palette;
     return AppListRow(
       title: title,
+      subtitle: subtitle,
       icon: icon,
       iconTone: tone,
       tile: true,

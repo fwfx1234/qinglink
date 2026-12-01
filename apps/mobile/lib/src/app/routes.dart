@@ -41,12 +41,23 @@ GoRouter buildAppRouter(Ref ref) => GoRouter(
   refreshListenable: _ProviderRefreshListenable(ref),
   redirect: (context, state) {
     final authenticated = ref.read(connectionProvider).isAuthenticated;
-    // 配对页本身就要在未认证状态下进入，不能重定向回首页。
-    final publicRoute =
-        state.uri.path == AppRoutes.home ||
-        state.uri.path == AppRoutes.pairing ||
-        state.uri.path == AppRoutes.update;
-    if (!publicRoute && !authenticated) return AppRoutes.home;
+    // 只把真正需要 PC 的页面留在认证守卫后。配置、红外遥控、快捷键、
+    // 诊断和更新都是本地能力（或局域网能力），未连接电脑时也应能进入。
+    const offlineAllowed = <String>{
+      AppRoutes.home,
+      AppRoutes.pairing,
+      AppRoutes.update,
+      AppRoutes.settings,
+      AppRoutes.shortcuts,
+      AppRoutes.tvRemote,
+      AppRoutes.irCommand,
+      AppRoutes.irMacro,
+      AppRoutes.irManage,
+      AppRoutes.diagnose,
+    };
+    if (!offlineAllowed.contains(state.uri.path) && !authenticated) {
+      return AppRoutes.home;
+    }
     return null;
   },
   initialLocation: AppRoutes.home,
@@ -86,7 +97,9 @@ GoRouter buildAppRouter(Ref ref) => GoRouter(
       name: 'scan-folder',
       builder: (_, state) => ScanFolderScreen(
         // `game`（默认）或 `app`：决定扫描到的条目加入库后的分类。
-        initialKind: state.uri.queryParameters['kind'] == 'app' ? 'app' : 'game',
+        initialKind: state.uri.queryParameters['kind'] == 'app'
+            ? 'app'
+            : 'game',
       ),
     ),
     GoRoute(
@@ -119,9 +132,8 @@ GoRouter buildAppRouter(Ref ref) => GoRouter(
     GoRoute(
       path: AppRoutes.irMacro,
       name: 'ir-macro',
-      builder: (_, state) => IrMacroScreen(
-        profileId: state.uri.queryParameters['profile'] ?? '',
-      ),
+      builder: (_, state) =>
+          IrMacroScreen(profileId: state.uri.queryParameters['profile'] ?? ''),
     ),
     GoRoute(
       path: AppRoutes.irManage,
