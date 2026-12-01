@@ -864,6 +864,12 @@ releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌
 PowerShell 随系统自带、自动遵循代理与 TLS，配合 `-NoProfile -NonInteractive` 与
 `CREATE_NO_WINDOW` 做到无闪窗、无交互卡死。
 
+响应体一律 `-OutFile` 落盘再用 Rust 读回，不读 PowerShell 的 stdout：`Invoke-WebRequest`
+只在 Content-Type 属文本/JSON/XML 时把 `.Content` 当字符串，而 release 上的 `SHA256SUMS`
+是 `application/octet-stream`，`.Content` 会是 `[byte[]]`，输出到 stdout 就变成"每行一个
+十进制字节值"，清单行格式随之丢失（表现为"无效哈希：98"这种数字）。`http::get_text`
+因此走临时文件（`%TEMP%\qinglink-<pid>-<纳秒>-<序号>.tmp`），用完即删。
+
 移动端流程：设置页「检查更新」进入独立页面；Android 下载 APK 并校验后经
 `PackageInstaller` 安装（`InstallChannel.kt`，需 `REQUEST_INSTALL_PACKAGES`），失败时带回
 系统原始原因；iOS 无法侧载，只提供跳转到 Release 页面的入口。
