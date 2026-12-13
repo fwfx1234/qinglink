@@ -9,8 +9,9 @@
 # 本流水线只做三件事：从对应 GitHub Release 取回资产 → 核对 SHA-256 →
 # 以同名 tag 发布到 Gitee Release，供国内客户端快速下载。
 #
-# 前提：先在 Gitee Go 流水线变量里配置 GITEE_TOKEN（私人访问令牌，需仓库
-# 读写权限）。GitHub Release 尚未就绪时流水线会失败，等 GitHub Actions
+# 前提：先在 Gitee Go 流水线变量里配置 QL_GITEE_TOKEN（私人访问令牌，需仓库
+# 读写权限；GITEE_ 是 Gitee Go 系统保留前缀，不能用作自定义变量名）。
+# GitHub Release 尚未就绪时流水线会失败，等 GitHub Actions
 # 跑完再重新执行即可；重跑会复用已存在的 Gitee Release，不重复建 tag。
 
 version: '1.0'
@@ -23,11 +24,12 @@ triggers:
       prefix:
         - mobile-v
 
+# GITEE_ / GO_ 是 Gitee Go 系统保留前缀，自定义变量名统一用 QL_ 前缀。
 variables:
-  GITHUB_OWNER: fwfx1234
-  GITHUB_REPO: qinglink
-  GITEE_OWNER: fwfx1234
-  GITEE_REPO: qinglink
+  QL_GITHUB_OWNER: fwfx1234
+  QL_GITHUB_REPO: qinglink
+  QL_GITEE_OWNER: fwfx1234
+  QL_GITEE_REPO: qinglink
 
 stages:
   - name: publish
@@ -42,10 +44,14 @@ stages:
         commands: |
           set -euo pipefail
 
-          : "${GITEE_TOKEN:?请在 Gitee Go 流水线变量中配置 GITEE_TOKEN（需仓库读写权限）}"
-          TAG="${GITEE_REF_NAME:-${CI_COMMIT_TAG:-}}"
+          : "${QL_GITEE_TOKEN:?请在 Gitee Go 流水线变量中配置 QL_GITEE_TOKEN（需仓库读写权限）}"
+
+          # Gitee Go 没有公开的 tag 名系统变量，从当前提交的 tag 反查；
+          # tag 触发时 checkout 可能是浅克隆，先补拉 tags。
+          git fetch --tags --force --quiet origin 2>/dev/null || true
+          TAG=$(git tag --points-at HEAD | grep '^mobile-v' | head -n 1 || true)
           if [[ -z "$TAG" ]]; then
-            echo "拿不到标签名（GITEE_REF_NAME / CI_COMMIT_TAG 均为空）" >&2
+            echo "无法从当前提交解析 mobile-v 标签，请确认流水线绑定了代码源工作区" >&2
             exit 1
           fi
 
@@ -61,7 +67,7 @@ stages:
           fi
 
           echo "=== 读取 GitHub Release $TAG ==="
-          GH_API="https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/tags/${TAG}"
+          GH_API="https://api.github.com/repos/${QL_GITHUB_OWNER}/${QL_GITHUB_REPO}/releases/tags/${TAG}"
           curl -fsSL --retry 3 --retry-delay 5 "$GH_API" -o github-release.json
 
           APK_NAME=$(jq -r '[.assets[]? | select(.name | endswith(".apk")) | .name] | first // empty' github-release.json)
@@ -95,14 +101,15 @@ stages:
           echo "=== 创建/复用 Gitee Release $TAG ==="
           PAYLOAD=$(mktemp)
           jq -n \
-            --arg token "$GITEE_TOKEN" \
+            --arg token "$QL_GITEE_TOKEN" \
             --arg tag "$TAG" \
             --arg name "QingLink 移动端 $VERSION" \
             --arg body "$BODY" \
+            --arg commit "${GITEE_COMMIT:-master}" \
             '{access_token: $token, tag_name: $tag, name: $name, body: $body,
-              prerelease: false, target_commitish: "master"}' > "$PAYLOAD"
+              prerelease: false, target_commitish: $commit}' > "$PAYLOAD"
           if ! curl -fsS -X POST \
-              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases" \
+              "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases" \
               -H 'Content-Type: application/json;charset=UTF-8' \
               --data-binary "@$PAYLOAD" -o gitee-release.json; then
             echo "创建 Gitee Release 失败，可能是同名 release 已存在；尝试复用" >&2
@@ -110,7 +117,7 @@ stages:
           RELEASE_ID=$(jq -r '.id // empty' gitee-release.json 2>/dev/null || true)
           if [[ -z "$RELEASE_ID" ]]; then
             curl -fsS \
-              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases?access_token=${GITEE_TOKEN}&per_page=100" \
+              "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases?access_token=${QL_GITEE_TOKEN}&per_page=100" \
               -o gitee-releases.json
             RELEASE_ID=$(jq -r --arg tag "$TAG" '[.[] | select(.tag_name == $tag) | .id] | first // empty' gitee-releases.json)
           fi
@@ -123,11 +130,11 @@ stages:
           echo "=== 上传资产（Release ID $RELEASE_ID）==="
           for asset in "$APK_NAME" "${APK_NAME}.sha256"; do
             curl -fsS -X POST \
-              "https://gitee.com/api/v5/repos/${GITEE_OWNER}/${GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
-              -F "access_token=${GITEE_TOKEN}" \
+              "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
+              -F "access_token=${QL_GITEE_TOKEN}" \
               -F "file=@${asset};filename=${asset}" \
               -o /dev/null
             echo "已上传 $asset"
           done
 
-          echo "Gitee Release: https://gitee.com/${GITEE_OWNER}/${GITEE_REPO}/releases/tag/${TAG}"
+          echo "Gitee Release: https://gitee.com/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases/tag/${TAG}"

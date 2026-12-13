@@ -226,9 +226,11 @@ Gitee 流水线刻意**搬运**而非重编：GitHub 那一条已经用固定密
 
 发布顺序是**先把 tag 推到 GitHub，等 GitHub Actions 产出 Release，再把同一个 tag
 推到 Gitee**。GitHub Release 还没就绪时 Gitee 流水线会失败，等前者跑完重跑即可；
-重跑会复用已存在的 Gitee Release，不会重复建 tag。需要在 Gitee Go 的流水线变量里
-配置 `GITEE_TOKEN`（私人访问令牌，需仓库读写权限），`GITHUB_OWNER` / `GITHUB_REPO` /
-`GITEE_OWNER` / `GITEE_REPO` 在 YAML 的 `variables` 里按镜像仓库实际路径调整。
+重跑会复用已存在的 Gitee Release，不会重复建 tag。需要在 Gitee Go 流水线编辑页的
+变量里配置 `QL_GITEE_TOKEN`（私人访问令牌，需仓库读写权限，建议设为密文变量）。
+变量名不能用 `GITEE_TOKEN`：`GITEE_` / `GO_` 是 Gitee Go 系统保留前缀，自定义变量
+会被拒绝。`QL_GITHUB_OWNER` / `QL_GITHUB_REPO` / `QL_GITEE_OWNER` / `QL_GITEE_REPO`
+在 YAML 的 `variables` 里按镜像仓库实际路径调整。
 
 移动端更新会并发查询 GitHub 与 Gitee：任一渠道可用即可升级，版本相同优先 Gitee。
 桌面端仍只查 GitHub，暂不做 Gitee 渠道。
