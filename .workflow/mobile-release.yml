@@ -34,8 +34,8 @@ variables:
 stages:
   - name: publish
     displayName: 校验并发布到 Gitee Release
-    strategy:
-      cri: []
+    strategy: naturally
+    trigger: auto
     steps:
       - step: build@gcc
         name: publish_mobile_release
@@ -48,8 +48,11 @@ stages:
 
           # Gitee Go 没有公开的 tag 名系统变量，从当前提交的 tag 反查；
           # tag 触发时 checkout 可能是浅克隆，先补拉 tags。
-          git fetch --tags --force --quiet origin 2>/dev/null || true
-          TAG=$(git tag --points-at HEAD | grep '^mobile-v' | head -n 1 || true)
+          git fetch --force --quiet origin '+refs/tags/*:refs/tags/*' 2>/dev/null || true
+          TAG=$(git tag --points-at HEAD 2>/dev/null | grep '^mobile-v' | head -n 1 || true)
+          if [[ -z "$TAG" ]]; then
+            TAG=$(git describe --tags --exact-match HEAD 2>/dev/null | grep '^mobile-v' || true)
+          fi
           if [[ -z "$TAG" ]]; then
             echo "无法从当前提交解析 mobile-v 标签，请确认流水线绑定了代码源工作区" >&2
             exit 1
@@ -112,7 +115,9 @@ stages:
               "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases" \
               -H 'Content-Type: application/json;charset=UTF-8' \
               --data-binary "@$PAYLOAD" -o gitee-release.json; then
-            echo "创建 Gitee Release 失败，可能是同名 release 已存在；尝试复用" >&2
+            echo "创建 Gitee Release 失败，API 响应：" >&2
+            cat gitee-release.json >&2 2>/dev/null || true
+            echo "尝试复用同名 release" >&2
           fi
           RELEASE_ID=$(jq -r '.id // empty' gitee-release.json 2>/dev/null || true)
           if [[ -z "$RELEASE_ID" ]]; then
@@ -128,7 +133,16 @@ stages:
           rm -f "$PAYLOAD"
 
           echo "=== 上传资产（Release ID $RELEASE_ID）==="
+          RELEASE_JSON=$(mktemp)
+          curl -fsS \
+            "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases/${RELEASE_ID}?access_token=${QL_GITEE_TOKEN}" \
+            -o "$RELEASE_JSON"
           for asset in "$APK_NAME" "${APK_NAME}.sha256"; do
+            EXISTS=$(jq -r --arg name "$asset" '[.assets[]? | select(.name == $name)] | length' "$RELEASE_JSON")
+            if [[ "$EXISTS" != "0" ]]; then
+              echo "资产已存在，跳过：$asset"
+              continue
+            fi
             curl -fsS -X POST \
               "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
               -F "access_token=${QL_GITEE_TOKEN}" \
@@ -136,5 +150,6 @@ stages:
               -o /dev/null
             echo "已上传 $asset"
           done
+          rm -f "$RELEASE_JSON"
 
           echo "Gitee Release: https://gitee.com/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases/tag/${TAG}"
