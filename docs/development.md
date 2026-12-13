@@ -221,8 +221,9 @@ GitHub Actions 两条流水线按 tag 前缀分流，tag 是版本号唯一真�
 
 Gitee 流水线刻意**搬运**而非重编：GitHub 那一条已经用固定密钥签好名并跑过
 `apksigner`、ZIP 与 zipalign 校验，换一台 runner 重编只会引入签名与工具链差异。
-tag 名先在本地 git 反查，取不到再按 `GITEE_COMMIT` 查 Gitee Tags API，不依赖未公开的
-tag 系统变量。
+tag 名先在本地 git 反查，取不到再按 `GITEE_COMMIT` 查 Gitee Tags API；手动执行或分支
+执行时提交不对应任何 tag，最后回退到最新的 `mobile-v*` tag。不依赖未公开的 tag 系统
+变量。脚本开头会关闭 xtrace，避免令牌被拼进 URL 后打到构建日志。
 它从 GitHub Release 取资产、核对 SHA-256 后上传，两个 Release 的资产文件名完全相同，
 所以客户端走同一套校验逻辑，`(APK 地址 + .sha256)` 的老客户端规则也照旧成立。
 
@@ -232,8 +233,9 @@ tag 系统变量。
 需要在 Gitee Go 流水线编辑页的
 变量里配置 `QL_GITEE_TOKEN`（私人访问令牌，需仓库读写权限，建议设为密文变量）。
 变量名不能用 `GITEE_TOKEN`：`GITEE_` / `GO_` 是 Gitee Go 系统保留前缀，自定义变量
-会被拒绝。`QL_GITHUB_OWNER` / `QL_GITHUB_REPO` / `QL_GITEE_OWNER` / `QL_GITEE_REPO`
-在 YAML 的 `variables` 里按镜像仓库实际路径调整。
+会被拒绝。YAML 里的 `ref_variable: [QL_GITEE_TOKEN]` 是密文变量引用，不要删除，否则
+令牌不会注入。`QL_GITHUB_OWNER` / `QL_GITHUB_REPO` / `QL_GITEE_OWNER` / `QL_GITEE_REPO`
+在 `variables` 里按镜像仓库实际路径调整。
 
 移动端更新会并发查询 GitHub 与 Gitee：任一渠道可用即可升级，版本相同优先 Gitee。
 桌面端仍只查 GitHub，暂不做 Gitee 渠道。

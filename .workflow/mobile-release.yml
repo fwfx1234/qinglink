@@ -31,6 +31,11 @@ variables:
   QL_GITEE_OWNER: fwfx1234
   QL_GITEE_REPO: qinglink
 
+# 密文变量引用：平台规范化 YAML 会把它列为 ref_variable，不要删除，
+# 否则 QL_GITEE_TOKEN 不会被注入到流水线环境。
+ref_variable:
+  - QL_GITEE_TOKEN
+
 stages:
   - name: publish
     displayName: 校验并发布到 Gitee Release
@@ -43,13 +48,18 @@ stages:
         gccVersion: 10.3
         commands: |
           set -euo pipefail
+          # Gitee Go 默认打开 xtrace，会把令牌拼进 URL 打到日志里；整段关闭回显，
+          # 关键步骤用 echo 明确报进度。
+          set +x
 
-          : "${QL_GITEE_TOKEN:?请在 Gitee Go 流水线变量中配置 QL_GITEE_TOKEN（需仓库读写权限）}"
+          if [[ -z "${QL_GITEE_TOKEN:-}" ]]; then
+            echo "请在 Gitee Go 流水线变量中配置 QL_GITEE_TOKEN（需仓库读写权限）" >&2
+            exit 1
+          fi
 
-          # Gitee Go 没有公开的 tag 名系统变量，只能从触发提交反查。
-          # 先试本地 git（tag 触发时 checkout 可能是浅克隆，先补拉 tags）；
-          # 再退回 Gitee Tags API——GITEE_COMMIT 是 Push/Tag 触发的提交，
-          # 而 tags 接口的 commit.sha 指向同一个提交，比依赖工作区可靠。
+          # Gitee Go 没有公开的 tag 名系统变量。先试本地 git（tag 触发时 checkout
+          # 可能是浅克隆，先补拉 tags）；再按 GITEE_COMMIT 查 Gitee Tags API；
+          # 手动执行 / 分支执行时提交不对应任何 tag，最后回退到最新的 mobile-v tag。
           git fetch --force --quiet origin '+refs/tags/*:refs/tags/*' 2>/dev/null || true
           TAG=$(git tag --points-at HEAD 2>/dev/null | grep '^mobile-v' | head -n 1 || true)
           if [[ -z "$TAG" ]]; then
@@ -70,10 +80,21 @@ stages:
               echo "Gitee Tags API 查询失败" >&2
             fi
           fi
+          if [[ -z "$TAG" && -f gitee-tags.json ]]; then
+            echo "提交 $HEAD_SHA 未命中任何 mobile-v tag，回退到最新的 mobile-v tag"
+            TAG=$(jq -r '
+              def release_key:
+                .name | sub("^mobile-v"; "") | split("+") as $p
+                | [($p[0] | split(".") | map(tonumber? // 0) | .[0:3]),
+                   (($p[1]? // "0") | tonumber? // 0)] | flatten;
+              [.[] | select(.name | startswith("mobile-v"))]
+              | sort_by(release_key) | last | .name // empty' gitee-tags.json)
+          fi
           if [[ -z "$TAG" ]]; then
-            echo "无法从提交 $HEAD_SHA 解析 mobile-v 标签" >&2
+            echo "无法解析 mobile-v 标签（提交 $HEAD_SHA）" >&2
             exit 1
           fi
+          echo "本次发布 tag：$TAG"
 
           VERSION="${TAG#mobile-v}"
           if [[ ! "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$ ]]; then
