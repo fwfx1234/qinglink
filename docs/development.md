@@ -209,14 +209,29 @@ Windows 版本资源不再写死在 `.rc` 里：`apps/desktop/qinglink.rc` 只�
 的递增序号，不参与比较就会把 `0.1.0+28`→`0.1.0+29` 误判成同版本。前端与移动端按同一套
 语义各自实现比较函数。
 
-### 2.5 发布流水线（GitHub Actions）
+### 2.5 发布流水线
 
-两条流水线按 tag 前缀分流，tag 是版本号唯一真相源，发布前先确认 tag 与源码版本一致：
+GitHub Actions 两条流水线按 tag 前缀分流，tag 是版本号唯一真相源，发布前先确认 tag 与源码版本一致：
 
 | 流水线 | 触发 | 校验 | 构建与产物 |
 | --- | --- | --- | --- |
 | `.github/workflows/desktop-release.yml` | `desktop-v<语义版本>+<构建号>` | tag 语义版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS` |
 | `.github/workflows/mobile-release.yml` | `mobile-v<语义版本>+<构建号>` | tag 版本 == `pubspec.yaml` 的 `version` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze` |
+| `.workflow/mobile-release.yml`（Gitee Go） | Gitee 仓库推送同名 `mobile-v*` tag | tag 版本 == `pubspec.yaml`，且取回的 APK 与清单 SHA-256 一致 | 不重编：把 GitHub Release 的 APK + 同名 `.apk.sha256` 发到同 tag 的 Gitee Release |
+
+Gitee 流水线刻意**搬运**而非重编：GitHub 那一条已经用固定密钥签好名并跑过
+`apksigner`、ZIP 与 zipalign 校验，换一台 runner 重编只会引入签名与工具链差异。
+它从 GitHub Release 取资产、核对 SHA-256 后上传，两个 Release 的资产文件名完全相同，
+所以客户端走同一套校验逻辑，`(APK 地址 + .sha256)` 的老客户端规则也照旧成立。
+
+发布顺序是**先把 tag 推到 GitHub，等 GitHub Actions 产出 Release，再把同一个 tag
+推到 Gitee**。GitHub Release 还没就绪时 Gitee 流水线会失败，等前者跑完重跑即可；
+重跑会复用已存在的 Gitee Release，不会重复建 tag。需要在 Gitee Go 的流水线变量里
+配置 `GITEE_TOKEN`（私人访问令牌，需仓库读写权限），`GITHUB_OWNER` / `GITHUB_REPO` /
+`GITEE_OWNER` / `GITEE_REPO` 在 YAML 的 `variables` 里按镜像仓库实际路径调整。
+
+移动端更新会并发查询 GitHub 与 Gitee：任一渠道可用即可升级，版本相同优先 Gitee。
+桌面端仍只查 GitHub，暂不做 Gitee 渠道。
 
 桌面流水线把 tag 里的构建号写入 `QINGLINK_CI_BUILD_NUMBER`（见 §2.4），否则 CI checkout
 后文件时间全变、指纹自增会让产物版本与 tag 对不上。**新增更新相关代码时**，发布前记得：

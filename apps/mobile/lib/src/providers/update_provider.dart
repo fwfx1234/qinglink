@@ -99,10 +99,32 @@ class UpdateState {
   }
 }
 
-/// 更新仓库 provider，便于测试替换。
-final updateRepositoryProvider = Provider<UpdateRepository>((ref) {
-  return UpdateRepository();
+/// 更新渠道列表。GitHub 与 Gitee 发布同一批资产，任一渠道失败不影响另一条；
+/// 选版规则见 [UpdateNotifier._pickRelease]。
+final updateRepositoriesProvider = Provider<List<UpdateRepository>>((ref) {
+  return [
+    UpdateRepository(channel: UpdateChannel.github),
+    UpdateRepository(
+      apiUrl: giteeReleaseApiUrl,
+      channel: UpdateChannel.gitee,
+      releasePageBase: giteeReleasePageUrl,
+    ),
+  ];
 });
+
+/// 主渠道仓库，保留给只查单一渠道的调用方与测试替换。
+final updateRepositoryProvider = Provider<UpdateRepository>((ref) {
+  return ref.watch(updateRepositoriesProvider).first;
+});
+
+/// 单个渠道的查询结果；错误与 release 互斥，便于汇总。
+class _ChannelResult {
+  const _ChannelResult(this.repo, this.release, this.error);
+
+  final UpdateRepository repo;
+  final ReleaseInfo? release;
+  final String? error;
+}
 
 /// 原生安装通道 provider，便于测试替换。
 final apkInstallerProvider = Provider<ApkInstaller>((ref) => const ApkInstaller());
@@ -115,7 +137,13 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     return UpdateState(currentVersion: version.displayVersion);
   }
 
-  UpdateRepository get _repo => ref.read(updateRepositoryProvider);
+  List<UpdateRepository> get _repos => ref.read(updateRepositoriesProvider);
+
+  /// 下载与校验必须回到产生这条 release 的渠道：两处资产同名但 URL 不同。
+  UpdateRepository _repositoryFor(ReleaseInfo release) => _repos.firstWhere(
+        (repo) => repo.channel == release.channel,
+        orElse: () => _repos.first,
+      );
 
   ApkInstaller get _installer => ref.read(apkInstallerProvider);
 
@@ -130,7 +158,31 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     final current = await _ensureState(version.displayVersion);
     _set((s) => s.copyWith(phase: UpdatePhase.checking, clearError: true));
     try {
-      final release = await _repo.check(current.currentVersion);
+      // 并发查两条渠道：GitHub 在部分网络下要等满超时，串行会把检查拖成两倍。
+      // 单条渠道失败只记原因；另一条成功就照常更新，不让网络抖动挡住升级。
+      final results = await Future.wait<_ChannelResult>(
+        _repos.map(
+          (repo) => repo.check(current.currentVersion).then(
+                (release) => _ChannelResult(repo, release, null),
+                onError: (Object error, StackTrace _) =>
+                    _ChannelResult(repo, null, '$error'),
+              ),
+        ),
+      );
+      final candidates = <UpdateRepository, ReleaseInfo>{
+        for (final result in results)
+          if (result.release != null) result.repo: result.release!,
+      };
+      final failures = [
+        for (final result in results)
+          if (result.error != null)
+            '${result.repo.channel.label}：${result.error}',
+      ];
+      if (candidates.isEmpty && failures.isNotEmpty) {
+        throw failures.join('；');
+      }
+      final release =
+          candidates.isEmpty ? null : _pickRelease(candidates);
       if (release == null) {
         _set((s) => s.copyWith(phase: UpdatePhase.upToDate, clearRelease: true));
       } else {
@@ -141,6 +193,25 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     } catch (error) {
       _set((s) => s.copyWith(phase: UpdatePhase.error, error: '$error'));
     }
+  }
+
+  /// 多渠道择优：版本高者优先；版本相同则能应用内安装的优先，最后偏好 Gitee
+  /// （国内下载更快）。这样两边发布进度不一致也不会退回到旧包。
+  static ReleaseInfo _pickRelease(
+    Map<UpdateRepository, ReleaseInfo> candidates,
+  ) {
+    final entries = candidates.entries.toList();
+    entries.sort((a, b) {
+      final byVersion = ParsedVersion.parse(b.value.version)
+          .compareTo(ParsedVersion.parse(a.value.version));
+      if (byVersion != 0) return byVersion;
+      final byInstallable =
+          (b.value.hasApk ? 1 : 0) - (a.value.hasApk ? 1 : 0);
+      if (byInstallable != 0) return byInstallable;
+      if (a.key.channel == b.key.channel) return 0;
+      return a.key.channel == UpdateChannel.gitee ? -1 : 1;
+    });
+    return entries.first.value;
   }
 
   /// 下载 APK 并校验。非 Android（如 iOS）不下载安装包，只保留发布页入口。
@@ -171,8 +242,9 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
           clearError: true,
           clearApk: true,
         ));
+    final repo = _repositoryFor(release);
     try {
-      final sums = await _repo.fetchChecksums(release.checksumUrl);
+      final sums = await repo.fetchChecksums(release.checksumUrl);
       final expected = sums[release.apkName.toLowerCase()] ??
           (throw '校验清单缺少 APK 条目：${release.apkName}');
       final dir = await getApplicationDocumentsDirectory();
@@ -182,7 +254,7 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
       // 同名旧文件先删：断点残留的文件长度可能看着"像个 APK"，但缺尾部签名块，
       // 交给安装器只会得到一句「安装包未包含任何证书」。
       if (await file.exists()) await file.delete();
-      await _repo.downloadApk(release.apkUrl, file, (downloaded, total) {
+      await repo.downloadApk(release.apkUrl, file, (downloaded, total) {
         final percent = total <= 0 ? 0 : (downloaded * 100 / total).round();
         _set((s) => s.copyWith(
               downloadedBytes: downloaded,
@@ -222,7 +294,7 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     if (release.apkSize > 0 && length != release.apkSize) {
       throw '安装包没有下载完整（${_mb(length)} / ${_mb(release.apkSize)} MB），请重新下载';
     }
-    await _repo.verifyChecksum(file, expectedSha256);
+    await _repositoryFor(release).verifyChecksum(file, expectedSha256);
 
     final identity = await _installer.inspect(file.path);
     if (identity == null) {

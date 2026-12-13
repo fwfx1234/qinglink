@@ -251,6 +251,8 @@ class UpdateReleaseCard extends StatelessWidget {
           ),
           Divider(height: 1, color: palette.line),
           UpdateInfoRow(label: '来源', value: release.tag, palette: palette),
+          Divider(height: 1, color: palette.line),
+          UpdateInfoRow(label: '渠道', value: release.channel.label, palette: palette),
           // 下载完成后把「手里这一包是谁」摆出来：版本、体积、签名指纹。
           // 出问题时截图就能定位，不用再靠猜是哪一步坏掉。
           if (apk != null) ...[

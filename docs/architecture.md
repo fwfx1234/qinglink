@@ -835,10 +835,12 @@ POST /apps/scan {kind}
 
 ### 9.5 程序自更新
 
-更新源是 GitHub Releases 的双通道 tag：`desktop-v<语义版本>+<构建号>` 与
+更新源按 tag 前缀分流：`desktop-v<语义版本>+<构建号>` 与
 `mobile-v<语义版本>+<构建号>`。桌面端只认前者，移动端只认后者，互不干扰。检查时拉取
 releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌面）或
 `ParsedVersion`（移动端）比较；`+` 后的构建号参与比较——它是源码改动的递增序号。
+桌面端只查 GitHub；移动端并发查 GitHub 与 Gitee（同 tag、同文件名，Gitee 流水线只做
+搬运），单渠道失败降级，版本相同优先可安装者、再优先 Gitee，下载与校验回到命中渠道。
 
 两端启动时各自动检查一次；手动检查入口随时可重复执行。发现新版本立即自动下载，
 安装始终手动。桌面端流程（Web API 见 `docs/web-api.md` §4.37 – §4.40）：
@@ -870,9 +872,9 @@ PowerShell 随系统自带、自动遵循代理与 TLS，配合 `-NoProfile -Non
 十进制字节值"，清单行格式随之丢失（表现为"无效哈希：98"这种数字）。`http::get_text`
 因此走临时文件（`%TEMP%\qinglink-<pid>-<纳秒>-<序号>.tmp`），用完即删。
 
-移动端流程：设置页「检查更新」进入独立页面；Android 下载 APK 并校验后经
-`PackageInstaller` 安装（`InstallChannel.kt`，需 `REQUEST_INSTALL_PACKAGES`），失败时带回
-系统原始原因；iOS 无法侧载，只提供跳转到 Release 页面的入口。
+移动端流程：设置页「检查更新」进入独立页面；双渠道并发查询后，Android 从命中渠道下载
+APK 并校验后经 `PackageInstaller` 安装（`InstallChannel.kt`，需 `REQUEST_INSTALL_PACKAGES`），
+失败时带回系统原始原因；iOS 无法侧载，只提供跳转到命中渠道 Release 页面的入口。
 
 ---
 

@@ -1,9 +1,21 @@
-/// 移动端更新模型：GitHub Release 的版本解析与比较。
+/// 移动端更新模型：GitHub / Gitee Release 的版本解析与比较。
 ///
 /// 版本号形如 `1.0.0+2`（来自 pubspec.yaml）。语义版本三段与 `+` 后的构建号都参与
 /// 比较——本项目的构建号是随源码改动递增的序号，忽略它会把 `1.0.0+2` → `1.0.0+3`
 /// 误判成同版本。与桌面端 `qinglink_version::is_newer` 保持同一套语义。
 library;
+
+/// 更新渠道。两端发布同一批资产，客户端按同一套规则同时查询，任一渠道不可用时
+/// 另一条仍能完成更新；版本相同的 release 优先选可下载的，再优先国内可达的 Gitee。
+enum UpdateChannel {
+  github('GitHub'),
+  gitee('Gitee');
+
+  const UpdateChannel(this.label);
+
+  /// 界面展示用的名称。
+  final String label;
+}
 
 /// 解析后的版本号四元组，可直接按字典序比较。
 class ParsedVersion implements Comparable<ParsedVersion> {
@@ -40,11 +52,12 @@ class ParsedVersion implements Comparable<ParsedVersion> {
   String toString() => '$major.$minor.$patch+$build';
 }
 
-/// GitHub Release 中检查更新所需的字段。
+/// Release 中检查更新所需的字段（GitHub 与 Gitee 共用）。
 class ReleaseInfo {
   const ReleaseInfo({
     required this.tag,
     required this.version,
+    required this.channel,
     required this.htmlUrl,
     required this.notes,
     required this.apkUrl,
@@ -58,6 +71,9 @@ class ReleaseInfo {
 
   /// 去掉前缀的版本号，例如 `1.0.0+3`。
   final String version;
+
+  /// 这条 release 来自哪个渠道，下载与校验必须回到同一个渠道取。
+  final UpdateChannel channel;
 
   /// release 页面地址（iOS 与手动下载用）。
   final String htmlUrl;

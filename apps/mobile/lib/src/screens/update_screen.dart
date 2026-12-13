@@ -109,8 +109,9 @@ class UpdateScreen extends ConsumerWidget {
       ],
       const SizedBox(height: AppSpacing.lg),
       Text(
-        '更新包来自本项目的 GitHub Release。下载完成后会依次核对字节数、SHA256、'
-        '包名、版本号与签名指纹，任一项不符都不会进入安装环节。',
+        '更新包来自本项目的 GitHub 或 Gitee Release，页面会标明实际渠道。'
+        '下载完成后会依次核对字节数、SHA256、包名、版本号与签名指纹，'
+        '任一项不符都不会进入安装环节。',
         style: AppText.meta.copyWith(color: palette.textSubtle),
       ),
     ];

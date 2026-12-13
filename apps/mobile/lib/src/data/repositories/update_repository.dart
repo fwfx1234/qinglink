@@ -1,8 +1,9 @@
-/// 更新数据源：GitHub Releases 的读取与 APK 下载。
+/// 更新数据源：GitHub / Gitee Releases 的读取与 APK 下载。
 ///
-/// 通道约定：移动端只认 `mobile-v` 前缀的 tag；从 asset 里找 `.apk`，再找它的
+/// 两个平台用同一套解析：只认 `mobile-v` 前缀的 tag；从 asset 里找 `.apk`，再找它的
 /// 校验清单——优先 `SHA256SUMS`，没有则退回与 APK 同名的 `<apk>.sha256`
-/// （旧版发布沿用的命名，已安装的旧客户端只能读这个）。
+/// （旧版发布沿用的命名，已安装的旧客户端只能读这个）。两侧的发布资产同名，
+/// 所以校验逻辑与本地 APK 自检完全共用。
 /// 下载走 `http` 包的流式响应，逐块写入文件并回报进度，避免整包进内存。
 library;
 
@@ -15,22 +16,41 @@ import 'package:http/http.dart' as http;
 import '../../models/update_info.dart';
 
 /// 默认 GitHub Releases API 地址。
-const _defaultApiUrl =
+const githubReleaseApiUrl =
     'https://api.github.com/repos/fwfx1234/qinglink/releases?per_page=30';
+
+/// Gitee Releases API 地址。Gitee 的 release 对象与 GitHub 同名字段
+/// （`tag_name` / `assets[].browser_download_url` / `assets[].size`）。
+const giteeReleaseApiUrl =
+    'https://gitee.com/api/v5/repos/fwfx1234/qinglink/releases?per_page=30';
+
+/// Gitee 仓库的发布页前缀；API 未返回 `html_url` 时按 tag 拼出页面地址。
+const giteeReleasePageUrl =
+    'https://gitee.com/fwfx1234/qinglink/releases/tag';
 
 /// 更新仓库。URL 集中在此，便于测试时替换。
 class UpdateRepository {
   /// [apiUrl] 可注入以便测试；默认指向本项目 GitHub Releases。
-  UpdateRepository({http.Client? client, this.apiUrl = _defaultApiUrl})
-      : _client = client ?? http.Client();
+  UpdateRepository({
+    http.Client? client,
+    this.apiUrl = githubReleaseApiUrl,
+    this.channel = UpdateChannel.github,
+    this.releasePageBase = 'https://github.com/fwfx1234/qinglink/releases/tag',
+  }) : _client = client ?? http.Client();
 
   static const _tagPrefix = 'mobile-v';
   static const _manifestAsset = 'SHA256SUMS';
 
   final http.Client _client;
 
-  /// GitHub Releases API 地址。
+  /// Releases API 地址。
   final String apiUrl;
+
+  /// 渠道标记，决定错误文案与下载时回到哪个数据源。
+  final UpdateChannel channel;
+
+  /// 发布页地址前缀，用于 API 没给 `html_url` 时兜底。
+  final String releasePageBase;
 
   /// 检查是否有比 [currentVersion] 更新的移动端 release。
   Future<ReleaseInfo?> check(String currentVersion) async {
@@ -134,15 +154,15 @@ class UpdateRepository {
 
   /// 把 HTTP 状态码翻成能指导下一步的说法：404 基本都是发布页少了文件。
   String _httpFailure(String action, int status) => switch (status) {
-        404 => '$action：发布页缺少对应文件（HTTP 404）',
-        403 => '$action：GitHub 访问受限，请稍后再试（HTTP 403）',
-        >= 500 => '$action：GitHub 服务异常（HTTP $status）',
-        _ => '$action（HTTP $status）',
+        404 => '$action：${channel.label} 发布页缺少对应文件（HTTP 404）',
+        403 => '$action：${channel.label} 访问受限，请稍后再试（HTTP 403）',
+        >= 500 => '$action：${channel.label} 服务异常（HTTP $status）',
+        _ => '$action：${channel.label} HTTP $status',
       };
 
   List<dynamic> _decodeList(String body) {
     final decoded = jsonDecode(body);
-    if (decoded is! List) throw 'GitHub 响应格式无效';
+    if (decoded is! List) throw '${channel.label} 响应格式无效';
     return decoded;
   }
 
@@ -182,10 +202,13 @@ class UpdateRepository {
 
     // 没有清单也要把版本报出来：下载入口会禁用，但「前往发布页」仍可用，
     // 比静默当成「已是最新」更诚实。
+    final htmlUrl = map['html_url'] as String? ?? '';
     return ReleaseInfo(
       tag: tag,
       version: version,
-      htmlUrl: map['html_url'] as String? ?? '',
+      channel: channel,
+      // Gitee 的 release 列表不一定带 html_url，按 tag 拼发布页；GitHub 用原值。
+      htmlUrl: htmlUrl.isNotEmpty ? htmlUrl : '$releasePageBase/$tag',
       notes: map['body'] as String? ?? '',
       apkUrl: apk['browser_download_url'] as String? ?? '',
       apkName: apkName,

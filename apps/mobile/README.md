@@ -31,7 +31,7 @@ PC 恢复后自动连回。完整表格见仓库根目录 `protocol/v2.md`。
 | 遥控器管理、按键与信号、控制流程 | 手机本地持久化 + 手机红外硬件（`MethodChannel('com.qinglink.mobile/ir')`），不经过 PC | 「更多」→ 电视遥控 |
 | 快捷键方案编辑（增删改、切换、固定到首页） | 本地 `SharedPreferences`，映射表也在本地 | 「更多」→ 快捷键方案 |
 | 偏好设置（输入、电视联动、PIN 保存/清除、唤醒电脑、重新发现） | 本地存储 / 局域网 UDP，不依赖配对连接 | 「更多」→ 设置 |
-| 连接诊断、检查更新、应用版本 | 读本地状态 / GitHub Releases | 「更多」→ 连接诊断；设置 → 检查更新 |
+| 连接诊断、检查更新、应用版本 | 读本地状态 / GitHub、Gitee Releases | 「更多」→ 连接诊断；设置 → 检查更新 |
 
 需要 PC 的页面（控制页、控制中心、进程管理、应用库、扫描目录）保持门控：按钮置灰或落到
 `UnconnectedState`，文案说明「数据保存在电脑上」或「需要连接电脑」。**不用内存旧数据冒充
@@ -182,13 +182,16 @@ S8 是**手机端唯一的设置界面**，不再有第二处开关：
 触发），设置页的「检查更新」是随时可重复执行的手动入口。**发现新版本立即后台下载**，
 下载完成后停在「安装」等待用户操作；安装会中断当前使用，所以始终手动触发。
 
-更新来源是本项目 GitHub Releases，只认 `mobile-v` 前缀的 tag：
+更新来源是本项目的 GitHub Releases 与 Gitee Releases，只认 `mobile-v` 前缀的 tag：
 
 - tag 格式 `mobile-v<语义版本>+<构建号>`，例如 `mobile-v1.0.0+6`；语义版本部分
   必须与 `pubspec.yaml` 的 `version` 前半段一致，CI 会校验，不一致直接失败。
 - 构建号参与版本比较：先比 `major.minor.patch`，相等再比 `+` 后的构建号。
   只接受 tag 版本**严格新于**当前版本且带 APK 资产的正式 release（跳过 draft
   和 prerelease）。
+- 两条渠道并发查询，各自失败互不影响：只有两条都失败才报错；版本不同取更高者，
+  版本相同优先有可安装 APK 的那条，再优先 Gitee（国内速度）。下载与校验都回到
+  产生该 release 的渠道，页面「渠道」一栏显示实际来源。
 - 版本基础设施见根目录 `docs/development.md` 的「发布流水线」。
 
 **Android** 是完整链路：检查 → 后台下载 → 校验 → 手动安装。
@@ -268,9 +271,9 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
 所以检测到新版本后只展示版本号、更新说明和「前往发布页」按钮，不提供下载与安装。
 当前自动流水线也只产出 Android APK；iOS 包仍按原有方式单独发布。
 
-相关实现：`models/update_info.dart`（版本解析与 release 模型）、
-`data/repositories/update_repository.dart`（GitHub API、流式下载、SHA256 校验）、
-`providers/update_provider.dart`（状态机、下载自检与安装动作）、
+相关实现：`models/update_info.dart`（版本解析与 release 模型，含 `UpdateChannel`）、
+`data/repositories/update_repository.dart`（GitHub / Gitee API、流式下载、SHA256 校验）、
+`providers/update_provider.dart`（双渠道并发查询与择优、状态机、下载自检与安装动作）、
 `services/apk_installer.dart`（原生安装通道的 Dart 封装）。
 
 ## 进程页图标

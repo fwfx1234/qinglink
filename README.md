@@ -89,7 +89,10 @@
 ### 2. 手机端（Android）
 
 下载 Release 里的 `QingLink-mobile-<版本>-android.apk` 直接安装（首次需允许「安装未知
-来源应用」）。APK 由固定密钥签名，可以覆盖安装升级，**不必卸载**——卸载会清掉手机侧的
+来源应用」），[GitHub](https://github.com/fwfx1234/qinglink/releases) 与
+[Gitee](https://gitee.com/fwfx1234/qinglink/releases) 两侧发布同一份 APK，
+国内网络选 Gitee 更快。应用内「检查更新」会同时查这两侧并自动择优。
+APK 由固定密钥签名，可以覆盖安装升级，**不必卸载**——卸载会清掉手机侧的
 连接令牌，得重新配对一次。
 
 > 若安装时提示「安装包未包含任何证书」，基本都是文件没下载完整：对照 Release 说明里的
