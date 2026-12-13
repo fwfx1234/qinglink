@@ -46,15 +46,32 @@ stages:
 
           : "${QL_GITEE_TOKEN:?请在 Gitee Go 流水线变量中配置 QL_GITEE_TOKEN（需仓库读写权限）}"
 
-          # Gitee Go 没有公开的 tag 名系统变量，从当前提交的 tag 反查；
-          # tag 触发时 checkout 可能是浅克隆，先补拉 tags。
+          # Gitee Go 没有公开的 tag 名系统变量，只能从触发提交反查。
+          # 先试本地 git（tag 触发时 checkout 可能是浅克隆，先补拉 tags）；
+          # 再退回 Gitee Tags API——GITEE_COMMIT 是 Push/Tag 触发的提交，
+          # 而 tags 接口的 commit.sha 指向同一个提交，比依赖工作区可靠。
           git fetch --force --quiet origin '+refs/tags/*:refs/tags/*' 2>/dev/null || true
           TAG=$(git tag --points-at HEAD 2>/dev/null | grep '^mobile-v' | head -n 1 || true)
           if [[ -z "$TAG" ]]; then
             TAG=$(git describe --tags --exact-match HEAD 2>/dev/null | grep '^mobile-v' || true)
           fi
+          HEAD_SHA="${GITEE_COMMIT:-$(git rev-parse HEAD)}"
           if [[ -z "$TAG" ]]; then
-            echo "无法从当前提交解析 mobile-v 标签，请确认流水线绑定了代码源工作区" >&2
+            echo "git 未找到 tag，改用 Gitee Tags API 按提交 $HEAD_SHA 反查"
+            if curl -fsS \
+                "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/tags?access_token=${QL_GITEE_TOKEN}&per_page=100" \
+                -o gitee-tags.json; then
+              TAG=$(jq -r --arg sha "$HEAD_SHA" '
+                [.[] | select(.name | startswith("mobile-v"))
+                     | .commit.sha as $tagsha
+                     | select($tagsha == $sha or ($tagsha | startswith($sha)) or ($sha | startswith($tagsha)))
+                     | .name] | first // empty' gitee-tags.json)
+            else
+              echo "Gitee Tags API 查询失败" >&2
+            fi
+          fi
+          if [[ -z "$TAG" ]]; then
+            echo "无法从提交 $HEAD_SHA 解析 mobile-v 标签" >&2
             exit 1
           fi
 

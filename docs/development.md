@@ -221,6 +221,8 @@ GitHub Actions 两条流水线按 tag 前缀分流，tag 是版本号唯一真�
 
 Gitee 流水线刻意**搬运**而非重编：GitHub 那一条已经用固定密钥签好名并跑过
 `apksigner`、ZIP 与 zipalign 校验，换一台 runner 重编只会引入签名与工具链差异。
+tag 名先在本地 git 反查，取不到再按 `GITEE_COMMIT` 查 Gitee Tags API，不依赖未公开的
+tag 系统变量。
 它从 GitHub Release 取资产、核对 SHA-256 后上传，两个 Release 的资产文件名完全相同，
 所以客户端走同一套校验逻辑，`(APK 地址 + .sha256)` 的老客户端规则也照旧成立。
 
