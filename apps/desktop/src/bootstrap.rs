@@ -175,7 +175,8 @@ fn assemble(
     let autostart = qinglink_windows::autostart::is_enabled().unwrap_or(false);
     // 保持唤醒的初始值为 false：真实状态由服务快照带回后写入镜像，
     // 桌面端不再自己持有 `SetThreadExecutionState` 请求或跨重启恢复它。
-    settings.set(autostart, false, environment.debug_logging);
+    let gamepad_panel = environment.preferences.gamepad_panel_enabled();
+    settings.set(autostart, false, environment.debug_logging, gamepad_panel);
 
     // --- Secure-input install state ---------------------------------------
     let install_state = input_install::shared_state();

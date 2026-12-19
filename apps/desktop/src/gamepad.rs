@@ -68,10 +68,26 @@ struct XInputState {
 /// `XInputGetStateEx` 的函数签名：`DWORD XInputGetStateEx(DWORD, XINPUT_STATE*)`。
 type GetStateExFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
 
+/// 摇杆方向阈值：超过该绝对值才算一次明确推动（XInput 满量程 32767）。
+/// 取 Sunshine 的导航经验值 16000，避开死区与轻微漂移。
+pub const STICK_THRESHOLD: i16 = 16_000;
+/// 吸附后回中需低于该值，形成滞回，避免中位附近抖动导致反复触发。
+pub const STICK_RELEASE: i16 = 12_000;
+
+/// 主线程读到的一帧摇杆位置。
+#[derive(Clone, Copy, Default, Debug)]
+pub struct StickState {
+    pub lx: i16,
+    pub ly: i16,
+    pub rx: i16,
+    pub ry: i16,
+}
+
 /// 可跨线程共享的手柄读取句柄。
 ///
-/// 函数指针由 [`GamepadWatcher`] 持有的 DLL 模块保活；按钮位与 Guide 锁存放在
-/// `Arc` 里，因此主线程与轮询线程看到的是同一份最新状态。
+/// 函数指针由 [`GamepadWatcher`] 持有的 DLL 模块保活；按钮位与 Guide 锁存放在 `Arc`
+/// 里，因此主线程与轮询线程看到的是同一份最新状态。摇杆导航在轮询线程换算成方向键位，
+/// 直接并入按钮位，因此主线程只需读 [`Self::buttons`]，与方向键走完全相同的边沿路径。
 #[derive(Clone)]
 pub struct GamepadInput {
     get_state_ex: GetStateExFn,
@@ -89,19 +105,33 @@ impl GamepadInput {
     }
 
     /// 直接读硬件。只有后台轮询线程调用；其它线程一律用 [`Self::buttons`]。
-    fn read_raw(&self) -> u16 {
+    ///
+    /// 返回所有手柄按钮位的并集，以及第一个已连接手柄的摇杆轴值。摇杆只取主手柄，
+    /// 避免多手柄时各自的摇杆互相干扰；按钮仍可来自任意手柄。
+    fn read_raw(&self) -> (u16, StickState) {
         let mut combined = 0u16;
+        let mut sticks = StickState::default();
+        let mut found_sticks = false;
         for slot in 0..SLOT_COUNT {
             let mut state = XInputState::default();
             // SAFETY: `state` 是本栈上有效且已初始化的缓冲区；函数指针来自已加载的 XInput。
             if unsafe { (self.get_state_ex)(slot, &mut state) } == 0 {
                 combined |= state.gamepad.w_buttons;
+                if !found_sticks {
+                    sticks = StickState {
+                        lx: state.gamepad.s_thumb_lx,
+                        ly: state.gamepad.s_thumb_ly,
+                        rx: state.gamepad.s_thumb_rx,
+                        ry: state.gamepad.s_thumb_ry,
+                    };
+                    found_sticks = true;
+                }
             }
         }
-        combined
+        (combined, sticks)
     }
 
-    /// 轮询线程写入最新按钮位；Guide 松开时解除锁存。
+    /// 轮询线程写入最新按钮位（已含摇杆换算出的方向键位）；Guide 松开时解除锁存。
     fn publish(&self, buttons: u16) {
         if buttons & BUTTON_GUIDE == 0 {
             self.suppress_guide.store(false, Ordering::Release);
@@ -212,12 +242,80 @@ fn load_get_state_ex() -> Result<(HMODULE, GetStateExFn)> {
     Ok((module, function))
 }
 
-/// 高频轮询 XInput、发布按钮位，只在 Guide 上升沿发送事件。
+/// 摇杆换算方向键时的跨帧状态：横纵两根逻辑轴各自的"已吸附"标志，实现滞回。
+///
+/// 左右摇杆语义相同（都映射到同一组方向键），取偏转更大者后合并为一根逻辑轴，
+/// 因此只需横纵两个状态位。
+#[derive(Default)]
+struct StickLatch {
+    x: bool,
+    y: bool,
+}
+
+/// 把一根轴的有符号值换算成"是否已越过阈值"。
+///
+/// 未吸附时用较大的 [`STICK_THRESHOLD`] 进入，已吸附后用较小的 [`STICK_RELEASE`] 保持，
+/// 回中到释放阈值以下才清除。这样中位附近的漂移不会反复触发方向键。
+fn latch(value: i16, engaged: &mut bool) -> bool {
+    let threshold = if *engaged {
+        STICK_RELEASE
+    } else {
+        STICK_THRESHOLD
+    };
+    if i32::from(value).abs() < i32::from(threshold) {
+        *engaged = false;
+    } else {
+        *engaged = true;
+    }
+    *engaged
+}
+
+/// 把摇杆轴换算成方向键位，语义与物理方向键完全一致。
+///
+/// XInput 的 Y 轴向上为正、向下为负，这里据此映射到 DPAD_UP / DPAD_DOWN；
+/// X 轴右为正映射到 DPAD_RIGHT / DPAD_LEFT。左右摇杆都参与，取同一轴上偏转更大的
+/// 一根，两根同时推动时不会叠加成两个方向。换算结果并入按钮位后，交给面板的
+/// `handle_gamepad` 按上升沿处理，因此推一下摇杆 = 按一下方向键，长按不重复，
+/// 与用户期望的"摇杆和方向键功能一样"一致。
+fn stick_to_dpad(sticks: StickState, latch_state: &mut StickLatch) -> u16 {
+    let mut bits = 0u16;
+    // X 轴：取左右摇杆里绝对值更大的一根。
+    let x = if i32::from(sticks.lx).abs() >= i32::from(sticks.rx).abs() {
+        sticks.lx
+    } else {
+        sticks.rx
+    };
+    if latch(x, &mut latch_state.x) {
+        bits |= if x > 0 {
+            BUTTON_DPAD_RIGHT
+        } else {
+            BUTTON_DPAD_LEFT
+        };
+    }
+    // Y 轴：XInput 向上为正 → DPAD_UP。
+    let y = if i32::from(sticks.ly).abs() >= i32::from(sticks.ry).abs() {
+        sticks.ly
+    } else {
+        sticks.ry
+    };
+    if latch(y, &mut latch_state.y) {
+        bits |= if y > 0 {
+            BUTTON_DPAD_UP
+        } else {
+            BUTTON_DPAD_DOWN
+        };
+    }
+    bits
+}
+
+/// 高频轮询 XInput、发布按钮位（含摇杆换算的方向键位），只在 Guide 上升沿发送事件。
 fn watch(input: GamepadInput, sender: UnboundedSender<GamepadEvent>) {
     let mut was_pressed = false;
+    let mut stick_latch = StickLatch::default();
     loop {
-        let buttons = input.read_raw();
-        input.publish(buttons);
+        let (buttons, sticks) = input.read_raw();
+        // 摇杆并入方向键位后统一发布：面板只认 buttons，摇杆与物理方向键走同一条边沿路径。
+        input.publish(buttons | stick_to_dpad(sticks, &mut stick_latch));
         let pressed = buttons & BUTTON_GUIDE != 0;
         if pressed && !was_pressed && !input.guide_suppressed() {
             let _ = sender.send(GamepadEvent::GuidePressed);

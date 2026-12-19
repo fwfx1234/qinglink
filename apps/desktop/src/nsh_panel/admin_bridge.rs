@@ -218,6 +218,7 @@ fn snapshot(client: &ServiceClient, state: &DesktopState) -> Result<JsonValue, S
             "autostart": settings.autostart(),
             "keep_awake": remote_keep_awake.unwrap_or_else(|| settings.keep_awake()),
             "debug_log": settings.debug_log(),
+            "gamepad_panel": settings.gamepad_panel(),
         },
         "logs": state.logs.stats(),
     }))

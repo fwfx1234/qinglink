@@ -77,7 +77,7 @@
 | Steam 游戏 | 同上 → `steam_games` | 服务 | |
 | 已配对设备与令牌 | 同上 → `tokens_v2` | 服务 | |
 | PC 身份、配对 PIN | `%ProgramData%\QingLink\config\` | 服务 | |
-| 桌面端设置（调试日志） | `%LOCALAPPDATA%\QingLink\qinglink.db` → `settings` | 桌面端 | 每用户 |
+| 桌面端设置（调试日志、手柄窗口） | `%LOCALAPPDATA%\QingLink\qinglink.db` → `settings` | 桌面端 | 每用户 |
 | 保持唤醒开关 | `%ProgramData%\QingLink\qinglink.db` → `settings.power.keep_awake` | 服务 | 全局，桌面端与移动端共用 |
 | 桌面端日志文本（可读，也是唯一的历史） | `%LOCALAPPDATA%\QingLink\logs\qinglink.<日期>.log` | 桌面端 | 按天轮转，长期保留 |
 | 服务端日志文本 | `%ProgramData%\QingLink\logs\QingLinkService.log.<日期>` | 服务 | 桌面端**只读**直读，不经命名管道 |
@@ -152,9 +152,10 @@ main 线程（也是唯一拥有 Windows 消息队列的线程）
 └─ 退出序列（`exit.rs`）：停 IPC worker → 服务租约 → 数据库 → 日志 flush（最后）
 
 qinglink-gamepad 线程（1 个）
-└─ 每 100ms 轮询 XInput 的 Xbox 键（Guide），上升沿经事件通道交给 main 线程；
-   同时把只读的 `GamepadInput` 句柄共享给主循环每拍的面板输入轮询；DLL 缺失或序号
-   不可用时静默禁用，不阻断启动
+└─ 16ms 轮询 XInput：Xbox 键（Guide）上升沿经事件通道交给 main 线程；同时把左右摇杆
+   偏转按 16000 吸附 / 12000 释放的滞回换算成方向键位，与物理按钮位合并后写入共享
+   `GamepadInput` 句柄，供主循环每拍读取。摇杆因此与方向键走同一条上升沿路径（推一下
+   动一格、长按不重复）。DLL 缺失或序号不可用时静默禁用，不阻断启动
 
 qinglink-panel-task（临时，按需）
 └─ 两扇 nsh 窗口的 host.call 各起一个短线程（`spawn_task` 统一用 catch_unwind 兜底，
@@ -197,7 +198,9 @@ qinglink-service-ipc 线程（1 个）
   返回，主循环每拍调用 `pump_messages()` 派发托盘/窗口消息，再依次 `nsh_panel::tick()`
   与 `nsh_admin::tick()`：前者读取共享 `GamepadInput` 的按钮边沿与 `GetAsyncKeyState`，
   转成**语义 host 事件**推给 TSX：`nav`（dx 切页签 / dy 移光标）、`confirm`（A 确认）、
-  `back`（B 返回/关窗口）。Xbox 键再次按下也关闭（`previous` 初值含当前键态，须松开再按），
+  `back`（B 返回/关窗口）。左右摇杆在轮询线程换算成方向键位并入按钮缓存，与物理方向键
+  共用 `pressed()` 上升沿路径，完全等价（XInput 的 Y 轴向上为正 → DPAD_UP）。Xbox 键再次
+  按下也关闭（`previous` 初值含当前键态，须松开再按），
   关闭后清掉积压事件；窗口过程与后台动作只置位 `CLOSE_REQUESTED`，真正销毁统一在主循环
   的 `tick()` 收口，因此两扇窗口可同时打开，主循环消息泵不会因弹窗暂停。
   不用键盘消息交给 nsh 焦点系统，因为 nsh 的 View 焦点只由 Tab 移动、方向键默认滚动——
@@ -241,7 +244,7 @@ apps/desktop/src/
 ├── exit.rs              退出序列：停 IPC worker → 服务租约 → 数据库 → 日志 flush
 ├── startup_trace.rs     QINGLINK_STARTUP_TRACE 面包屑（`trace_step`）
 ├── self_check.rs        --self-check 诊断：托盘图标像素统计 + 注册结果 + PNG
-├── preferences.rs       桌面端自己的设置（当前只有 debug_log）
+├── preferences.rs       桌面端自己的设置（debug_log 与 panel.gamepad 手柄窗口开关）
 ├── service_lifecycle.rs 与服务的租约：注册父进程、心跳、退出时停服务
 ├── input_install.rs     提权辅助进程入口（`--install-input` 分支），与 input_install/ 同目录
 ├── input_install/       安全输入服务的安装/修复/启停（含提权辅助进程）
@@ -370,7 +373,7 @@ apps/desktop/src/
 | `connected` | 收到过快照且握手成功 | — |
 | `connecting` | 还没收到过快照，也还没记录过失败（进程刚启动） | 显示"正在连接"，不要引导重装 |
 | `protocol_mismatch` | 应答的 `version` 缺失或不等于 `SERVICE_IPC_VERSION`；或应答 `UNKNOWN_COMMAND` | 重装（修复）服务 |
-| `unauthorized` | 应答 `UNAUTHORIZED_DESKTOP`（可信桌面端哈希不匹配） | 重装（修复）服务以重新登记 |
+| `unauthorized` | 应答 `UNAUTHORIZED_DESKTOP`（映像路径不符 / 登记文件缺失等身份异常） | 检查安装目录与映像路径；哈希失配已由服务自愈，不再依赖重装 |
 | `unreachable` | 传输层失败（管道缺失/被拒/超时） | 安装、启动，或检查执行环境 |
 
 分类之前必须让旧协议的应答**能被解码**：`ServiceResponse` 的 `version` / `request_id`
@@ -599,7 +602,8 @@ QingLink.exe --check-service     # 单独探一次服务命名管道
 - **托盘「重启服务」**：只提权重启 `QingLinkService`，不替换桌面端进程；桌面端继续持有托盘与面板。
 
 桌面端不再监听 HTTP，因此没有"先回包再退出"的等待窗口。自更新则由新 exe 副本以
-`--self-update` 在启动早期执行：等旧进程退出 → 覆盖目标 → 提权重登记服务信任 → 拉起新进程。
+`--self-update` 在启动早期执行：等旧进程退出 → 覆盖目标 → 尽力提权刷新服务二进制 →
+拉起新进程。提权失败只记告警、不再让升级失败：新 exe 首连时服务会自动重登记哈希。
 这整个流程在装配托盘之前完成，不会占用单实例，也不会启动服务租约。
 
 ---
@@ -753,7 +757,11 @@ view.load(bundle.into());
 - **手柄**：主循环每拍（`nsh_panel::tick`）读共享 XInput 缓存并转成语义事件：LB/RB 切页签、
   方向键移动自绘光标、A 确认、B 返回 / 关窗口、Xbox 键关闭、Y 切进程筛选。所有按钮只认
   物理上升沿，`previous` 初次采样含当前键态；Guide 键锁存到物理松开，`clear_pending()`
-  排空积压事件，避免“关闭后立刻重新打开”。
+  排空积压事件，避免“关闭后立刻重新打开”。**左右摇杆**与方向键功能等价：在轮询线程按
+  16000 吸附 / 12000 释放的滞回换算成方向键位，并入同一份按钮缓存后由 `pressed()` 处理，
+  因此推一下移动一格、长按不重复、回中后再推才再次触发；两根摇杆取偏转更大的一根，X 轴
+  右为 DPAD_RIGHT、Y 轴上（XInput 正值）为 DPAD_UP，不叠加方向。手柄窗口开关关闭时，
+  Xbox 键不再唤起面板（管理窗口仍可由托盘打开）。
 - **键盘**：`nsh_panel/keyboard.rs` 在同一个 `tick` 里用 `GetAsyncKeyState` 轮询方向键 / Tab /
   Enter / Esc / Y 的上升沿，映射为与手柄同一套 `nav` / `confirm` / `back` /
   `toggle_filter` 事件；建窗时 `keyboard::reset()` 以当前按下键为基线，不从历史按键触发。
@@ -779,8 +787,9 @@ view.load(bundle.into());
 「游戏 / 应用」分类筛选、搜索、添加应用路径、重命名、隐藏、常用、置顶、刷新图标、
 从候选图标（`ListAppIcons`，含 ICO 文件）中指定、启动与删除；设备页展示已配对设备并支持
 撤销与取消配对，待确认配对显示 PIN；日志页支持搜索、查询与清空内存日志。设置页的
-开机自启（注册表）、保持唤醒（服务进程）、调试日志（持久化偏好）与诊断页的修复服务 /
-重启服务、安装状态均通过 `admin_bridge.rs` 的 host handler 完成：
+开机自启（注册表）、手柄窗口（持久化偏好，关闭后 Xbox 键不再唤起手柄面板）、保持唤醒
+（服务进程）、调试日志（持久化偏好）与诊断页的重启服务、安装状态均通过 `admin_bridge.rs`
+的 host handler 完成：
 
 `admin_snapshot` / `admin_apps` / `admin_app_icons` / `admin_icon_candidates` /
 `admin_devices` / `admin_logs` / `admin_action`。`admin_action` 把具体动作转交
@@ -795,8 +804,9 @@ view.load(bundle.into());
 失败时对应字段为 `null`、原因写入 `remote_error`，本机设置、安装状态与日志统计照常
 返回，窗口不会停在“正在读取服务状态…”。界面侧概览 / 应用 / 设备 / 日志 / 设置 /
 诊断各页在首次加载失败时展示 `LoadState` 错误态，已有内容加载失败时展示 `ErrorBanner`，
-两者都提供“重新读取”和“修复服务 / 重新授权”按钮（`admin_action("repair")`）；因此
-服务未授权、旧版或离线时都能在窗口内直接触发修复，而不是只显示空页。
+两者只保留“重新读取”；**安装 / 修复服务的入口全窗口唯一，常驻左侧边栏**
+（`admin_action("repair")`），不依赖任何服务数据。因此服务未授权、旧版或离线时，
+侧边栏入口始终可见可用，而不是只显示空页。
 
 窗口过程处理 `WM_CLOSE`（请求关闭并复位状态）与 `WM_SIZE`（把子 `AppView` 窗口同步到
 客户区尺寸）。创建显示后立即 `SetFocus(Some(view.hwnd()))`，修复默认焦点落在宿主顶层窗口
@@ -945,13 +955,13 @@ releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌
 独立进程完成替换：
 
 1. 新 exe 副本等旧进程退出 → 用自身覆盖目标路径。
-2. **提权重跑"修复服务安装"**，让服务重新登记桌面端 SHA256。服务用
-   `trusted-desktop.json` 记录身份，不重登记的新 exe 会被判定为未授权。
+2. **尽力提权刷新服务二进制**：成功则同步更新内嵌服务；失败（用户取消 UAC / 受限会话）
+   只记告警，不阻断升级。桌面端哈希无需在此登记——服务在身份校验通过时自行刷新
+   `trusted-desktop.json`，新 exe 首连即可恢复授权（见 §10）。
 3. 拉起新进程。替换必须由另一个进程完成（Windows 无法覆盖运行中的 exe），执行器逻辑
    已编译进桌面端本体，不再单独发布更新器 exe。
 4. 结果经 `--result` 文件回传：先写结果再拉起，新进程在 `bootstrap` 阶段消费该文件，
-   失败原因写入日志。用户取消 UAC 时仍尝试拉起新进程，可再按 Xbox 键进入面板
-   「管理」页选择「修复服务 / 重新授权」补登记。
+   失败原因写入日志。服务二进制未刷新时可在管理窗口点侧边栏「安装 / 修复服务」补装。
 
 `updater/` 里的 GitHub 查询、清单校验与下载模块仍保留为自更新工具链，但没有 UI 调用者。
 
@@ -974,8 +984,11 @@ APK 并校验后经 `PackageInstaller` 安装（`InstallChannel.kt`，需 `REQUE
 
 ## 10. 安全边界
 
-- 桌面端不监听任何 HTTP 端口；唯一管理通道是授权命名管道，服务端核对桌面端映像路径与
-  SHA-256，哈希变化后需在面板「管理」页重新授权。
+- 桌面端不监听任何 HTTP 端口；唯一管理通道是授权命名管道。服务端核对三项身份：管道
+  DACL（SYSTEM / 管理员 / 交互用户）、会话 SID 与交互会话、进程映像路径与登记路径一致。
+  哈希（`trusted-desktop.json`）不再是硬身份凭据：上述三项通过后，哈希失配由服务以
+  LocalSystem 权限原子重写登记文件自行刷新，因此重新打包 / 自升级后首连即恢复授权，
+  无需再提权重装。真正的安全边界是前三项，未放宽。
 - 业务数据（`qinglink.db`、`config\`）的 ACL 只给 SYSTEM 与管理员，普通用户进程无法
   绕过服务改写；`logs\` 子树额外给普通用户只读，那只是诊断文本，不含业务状态。
 - 管道请求由服务端做桌面身份校验（`authorization::desktop`，核对会话与令牌完整性）。

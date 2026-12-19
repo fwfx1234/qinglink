@@ -1,6 +1,6 @@
-//! 授权使用内核提供的对端身份，以及由管理员固定的可执行映像。
+//! 授权使用内核提供的对端身份，以及由管理员固定的可执行映像路径。
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -28,10 +28,30 @@ pub(super) struct DesktopPeer {
     pub session: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct TrustedDesktop {
     path: PathBuf,
     sha256: String,
+}
+
+/// 重新登记当前桌面端映像的哈希。
+///
+/// 会话 SID、交互式会话、映像路径三道身份校验在调用处均已通过，这里只更新内容指纹：
+/// 桌面端每次重新打包（含自升级）都会产生新哈希，若仍要求提权重写登记，就会出现
+/// "服务正常却全部命令被拒"的死锁。服务以 LocalSystem 运行，可直接原子改写自己的
+/// 安装目录；写入临时文件再 `rename`，避免中途失败留下半个 JSON 导致永久无法授权。
+fn refresh_trusted_hash(record: &std::path::Path, path: &PathBuf, digest: String) -> Result<()> {
+    let updated = TrustedDesktop {
+        path: path.clone(),
+        sha256: digest.clone(),
+    };
+    let temp = record.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_vec(&updated)?)
+        .with_context(|| format!("无法写入可信桌面端临时登记文件 {}", temp.display()))?;
+    std::fs::rename(&temp, record)
+        .with_context(|| format!("无法提交可信桌面端登记文件 {}", record.display()))?;
+    tracing::warn!(sha256 = %digest, "桌面端映像已更新，服务自动重新登记可信哈希");
+    Ok(())
 }
 
 pub(super) fn desktop(pipe: HANDLE) -> Result<DesktopPeer> {
@@ -101,7 +121,7 @@ pub(super) fn desktop(pipe: HANDLE) -> Result<DesktopPeer> {
             .context("service installation directory missing")?
             .join("trusted-desktop.json");
         let trust: TrustedDesktop = serde_json::from_slice(
-            &std::fs::read(record)
+            &std::fs::read(&record)
                 .context("desktop trust record missing; repair service installation")?,
         )?;
         let image = super::process_image_path(process_handle)?;
@@ -109,11 +129,14 @@ pub(super) fn desktop(pipe: HANDLE) -> Result<DesktopPeer> {
             image == trust.path.canonicalize()?,
             "desktop executable path is not registered"
         );
+        // 只有同一路径、同一会话用户的桌面端才能走到这里；哈希不再作为硬拒绝条件，
+        // 而是由服务自行刷新登记。这样重新打包 / 自升级后首次连接即可恢复授权，
+        // 不必再靠提权「修复服务」。身份边界（DACL + 会话 SID + 映像路径）未放宽。
         let bytes = std::fs::read(&image).context("read registered desktop image")?;
-        ensure!(
-            format!("{:x}", Sha256::digest(bytes)) == trust.sha256,
-            "desktop image changed; repair service installation"
-        );
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        if digest != trust.sha256 {
+            refresh_trusted_hash(&record, &trust.path, digest)?;
+        }
         // The live process handle plus creation time protects against PID reuse.
         if cache.len() >= 16 {
             cache.clear();

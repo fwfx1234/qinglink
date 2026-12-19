@@ -24,7 +24,7 @@ export const SECTION_SUBTITLE: Record<AdminSection, string> = {
   apps: "管理本机游戏与应用：图标、名称、隐藏与增删",
   devices: "已配对设备与等待确认的配对请求",
   logs: "查询本机内存日志并清理",
-  settings: "开机自启、保持唤醒与调试日志",
+  settings: "开机自启、手柄窗口、保持唤醒与调试日志",
   diagnostics: "链路、服务安装与目录健康检查",
 };
 
@@ -145,6 +145,14 @@ export async function refresh(): Promise<void> {
   await reload();
 }
 
+/** 需要等服务端重新握手后才能读到新状态的动作。 */
+const RECONNECT_ACTIONS = new Set(["repair", "restart_service", "reconnect"]);
+
+/** 给后台重连留一点时间再读取，避免立刻读到旧的未授权/断连缓存。 */
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 400));
+}
+
 export async function action(name: string, data: Record<string, unknown> = {}): Promise<unknown> {
   message.update(() => "");
   error.update(() => "");
@@ -153,6 +161,8 @@ export async function action(name: string, data: Record<string, unknown> = {}): 
   if (result === undefined) return undefined;
   if (typeof result === "string" && result) message.update(() => result);
   else message.update(() => "操作已完成");
+  // 修复 / 重启 / 重连后后端会重新协商服务管道，稍等再刷新才能拿到真实状态。
+  if (RECONNECT_ACTIONS.has(name)) await settle();
   await reload();
   return result;
 }

@@ -18,13 +18,16 @@ pub struct SharedSettings {
     autostart: AtomicBool,
     keep_awake: AtomicBool,
     debug_log: AtomicBool,
+    /// 手柄快捷窗口是否启用；关闭后 Xbox 键不再唤起手柄面板。
+    gamepad_panel: AtomicBool,
 }
 
 impl SharedSettings {
-    pub fn set(&self, autostart: bool, keep_awake: bool, debug_log: bool) {
+    pub fn set(&self, autostart: bool, keep_awake: bool, debug_log: bool, gamepad_panel: bool) {
         self.autostart.store(autostart, Ordering::Relaxed);
         self.keep_awake.store(keep_awake, Ordering::Relaxed);
         self.debug_log.store(debug_log, Ordering::Relaxed);
+        self.gamepad_panel.store(gamepad_panel, Ordering::Relaxed);
     }
 
     pub fn autostart(&self) -> bool {
@@ -52,6 +55,16 @@ impl SharedSettings {
     /// 管理窗口切换调试日志镜像；真实日志级别由环境变量决定，这里只记录偏好。
     pub fn set_debug_log(&self, enabled: bool) {
         self.debug_log.store(enabled, Ordering::Relaxed);
+    }
+
+    /// 手柄快捷窗口是否启用。
+    pub fn gamepad_panel(&self) -> bool {
+        self.gamepad_panel.load(Ordering::Relaxed)
+    }
+
+    /// 管理窗口切换手柄窗口镜像，立即影响 Xbox 键唤起逻辑。
+    pub fn set_gamepad_panel(&self, enabled: bool) {
+        self.gamepad_panel.store(enabled, Ordering::Relaxed);
     }
 }
 

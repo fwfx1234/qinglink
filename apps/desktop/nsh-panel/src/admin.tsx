@@ -20,8 +20,8 @@ import {
 } from "./admin_state";
 import { ADMIN_C as C } from "./types";
 import { Badge, Button, Card, DataRow, EmptyBlock, ErrorBanner, LoadState, RowActions, StatCard, ToggleRow } from "./admin_ui";
-import { AppsPage } from "./admin_apps";
-import { DevicesPage, LogsPage } from "./admin_panels";
+import { appsPage } from "./admin_apps";
+import { devicesPage, logsPage } from "./admin_panels";
 
 const SECTION_GLYPH: Record<AdminSection, string> = {
   overview: "◈",
@@ -32,7 +32,7 @@ const SECTION_GLYPH: Record<AdminSection, string> = {
   diagnostics: "✦",
 };
 
-function NavItem(props: { item: AdminSection; onPress: () => void }) {
+function navItem(props: { item: AdminSection; onPress: () => void }) {
   const active = section() === props.item;
   return (
     <View
@@ -53,7 +53,7 @@ function NavItem(props: { item: AdminSection; onPress: () => void }) {
   );
 }
 
-function Nav() {
+function nav() {
   return (
     <View
       style={{
@@ -70,10 +70,15 @@ function Nav() {
       </View>
       <View style={{ height: 1, backgroundColor: C.border, marginVertical: 18 }} />
       {SECTIONS.map((item) => (
-        <NavItem item={item} onPress={() => switchSection(item)} />
+        navItem({ item, onPress: () => switchSection(item) })
       ))}
       <View style={{ flex: 1 }} />
       <View style={{ height: 1, backgroundColor: C.border, marginBottom: 12 }} />
+      {/* 服务读不到时也要能重装并重新授权，入口常驻侧边栏，不依赖任何服务数据。 */}
+      <Button label="安装 / 修复服务" kind="primary" onPress={() => { void action("repair"); }} />
+      <Text style={{ color: C.faint, fontSize: 10, marginTop: 6, marginBottom: 12, textAlign: "center" }}>
+        读不到服务时点这里重装并重新授权
+      </Text>
       <Button label="关闭管理窗口" onPress={() => { void invoke("close_panel"); }} />
       <Text style={{ color: C.faint, fontSize: 10, marginTop: 8, marginBottom: 16, textAlign: "center" }}>
         左键再次点击托盘可回到这里
@@ -82,7 +87,7 @@ function Nav() {
   );
 }
 
-function Header() {
+function header() {
   const status = message();
   return (
     <View
@@ -107,17 +112,15 @@ function SectionLabel(props: { text: string }) {
   return <Text style={{ color: C.muted, fontSize: 12, marginBottom: 8 }}>{props.text}</Text>;
 }
 
-function Overview() {
+function overview() {
   const snap = snapshot();
   const failure = error();
-  const repair = () => { void action("repair"); };
   if (!snap) {
     return (
       <LoadState
         title="正在读取服务状态…"
         error={failure}
         onRetry={() => { void refresh(); }}
-        onRepair={repair}
       />
     );
   }
@@ -135,7 +138,15 @@ function Overview() {
 
   return (
     <Scroll style={{ flex: 1 }}>
-      <ErrorBanner text={failure} onRetry={() => { void refresh(); }} onRepair={repair} />
+      <ErrorBanner text={failure} onRetry={() => { void refresh(); }} />
+      {/* 服务未授权/离线时 snapshot 会降级返回，error() 为空，顶部需据 remote_error 单独提示。
+          修复入口统一收敛到左侧常驻的「安装 / 修复服务」，这里只做文字指引。 */}
+      {remoteError && !failure ? (
+        <ErrorBanner
+          text={`服务管理通道不可用：${remoteError}。请点左侧「安装 / 修复服务」完成重装与重新授权。`}
+          onRetry={() => { void refresh(); }}
+        />
+      ) : null}
       <Card
         style={{
           backgroundColor: healthy ? C.card : C.surface,
@@ -221,7 +232,6 @@ function Overview() {
         <DataRow label="服务二进制" value={install.service_binary_matches ? "与内嵌版本一致" : "需要修复更新"} tone={install.service_binary_matches ? "success" : "danger"} />
         <DataRow label="安装详情" value={install.detail || "—"} />
         <RowActions style={{ marginTop: 12 }}>
-          <Button label="修复服务 / 重新授权" kind="primary" onPress={() => { void action("repair"); }} />
           <Button label="重启服务" onPress={() => { void action("restart_service"); }} />
         </RowActions>
       </Card>
@@ -229,7 +239,7 @@ function Overview() {
   );
 }
 
-function Settings() {
+function settings() {
   const snap = snapshot();
   const settings = snap?.settings ?? {};
   const disabled = !snap;
@@ -239,7 +249,6 @@ function Settings() {
         title="正在读取设置…"
         error={error()}
         onRetry={() => { void refresh(); }}
-        onRepair={() => { void action("repair"); }}
       />
     );
   }
@@ -248,7 +257,6 @@ function Settings() {
       <ErrorBanner
         text={error()}
         onRetry={() => { void refresh(); }}
-        onRepair={() => { void action("repair"); }}
       />
       <Card title="桌面端行为" subtitle="点击整行即可切换开关，修改会立即生效并同步到托盘/手机端">
         <ToggleRow
@@ -262,6 +270,12 @@ function Settings() {
           detail="阻止系统休眠与息屏；由服务进程统一持有，托盘与手机端共用同一状态"
           enabled={Boolean(settings.keep_awake)}
           onPress={() => { void action("keep_awake", { enabled: !settings.keep_awake }); }}
+        />
+        <ToggleRow
+          label="手柄窗口"
+          detail="按 Xbox 键唤起手柄快捷面板；关闭后仍可用托盘打开管理窗口"
+          enabled={settings.gamepad_panel !== false}
+          onPress={() => { void action("gamepad_panel", { enabled: settings.gamepad_panel === false }); }}
         />
         <ToggleRow
           label="调试日志"
@@ -283,7 +297,7 @@ function Settings() {
   );
 }
 
-function Diagnostics() {
+function diagnostics() {
   const snap = snapshot();
   if (!snap) {
     return (
@@ -291,7 +305,6 @@ function Diagnostics() {
         title="正在收集诊断信息…"
         error={error()}
         onRetry={() => { void refresh(); }}
-        onRepair={() => { void action("repair"); }}
       />
     );
   }
@@ -303,7 +316,6 @@ function Diagnostics() {
       <ErrorBanner
         text={error()}
         onRetry={() => { void refresh(); }}
-        onRepair={() => { void action("repair"); }}
       />
       <Card title="链路与服务">
         <DataRow label="桌面端进程" value="QingLink.exe" />
@@ -315,7 +327,6 @@ function Diagnostics() {
         <RowActions style={{ marginTop: 12 }}>
           <Button label="重新读取" kind="primary" onPress={() => { void refresh(); }} />
           <Button label="重新连接" onPress={() => { void action("reconnect"); }} />
-          <Button label="修复服务 / 重新授权" onPress={() => { void action("repair"); }} />
         </RowActions>
       </Card>
 
@@ -339,25 +350,28 @@ function Diagnostics() {
   );
 }
 
-function Content() {
+// 读 signal 的区块一律用普通函数调用（而非 JSX 组件标签），让 signal 读取落在
+// AdminApp 的渲染作用域内——nsh 把 JSX 组件挂到独立响应式根，组件内的顶层 signal
+// 更新后不会重渲染，这正是"卡在读取状态/菜单切换无反应/修复后界面不变"的根因。
+function content() {
   const current: AdminSection = section();
-  if (current === "apps") return <AppsPage />;
-  if (current === "devices") return <DevicesPage />;
-  if (current === "logs") return <LogsPage />;
-  if (current === "settings") return <Settings />;
-  if (current === "diagnostics") return <Diagnostics />;
-  return <Overview />;
+  if (current === "apps") return appsPage();
+  if (current === "devices") return devicesPage();
+  if (current === "logs") return logsPage();
+  if (current === "settings") return settings();
+  if (current === "diagnostics") return diagnostics();
+  return overview();
 }
 
 export function AdminApp() {
   initAdmin();
   return (
     <View testID="admin-root" style={{ flex: 1, flexDirection: "row", backgroundColor: C.bg }}>
-      <Nav />
+      {nav()}
       <View style={{ flex: 1, minHeight: 0, padding: 24 }}>
-        <Header />
+        {header()}
         <View style={{ flex: 1, minHeight: 0 }}>
-          <Content />
+          {content()}
         </View>
       </View>
     </View>

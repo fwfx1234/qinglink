@@ -40,7 +40,7 @@ function DeviceRow(props: { device: any; selected: boolean; onPress: () => void 
   );
 }
 
-export function DevicesPage() {
+export function devicesPage() {
   const page = devices();
   const failure = error();
   if (page === null) {
@@ -49,7 +49,6 @@ export function DevicesPage() {
         title="正在读取已配对设备…"
         error={failure}
         onRetry={() => { void refresh(); }}
-        onRepair={() => { void action("repair"); }}
       />
     );
   }
@@ -62,8 +61,7 @@ export function DevicesPage() {
         <ErrorBanner
           text={failure}
           onRetry={() => { void refresh(); }}
-          onRepair={() => { void action("repair"); }}
-        />
+          />
         <Card title="已配对设备" subtitle="撤销后该设备必须重新配对才能连接">
           {list.length === 0 ? (
             <EmptyBlock title="暂无已配对设备" detail="在手机端扫描配对码或输入配对码添加设备" />
@@ -164,7 +162,7 @@ function LogRow(props: { entry: any }) {
   );
 }
 
-export function LogsPage() {
+export function logsPage() {
   const page = logs();
   const failure = error();
   if (page === null) {

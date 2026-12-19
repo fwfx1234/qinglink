@@ -13,7 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
 use super::SharedUpdateState;
 
@@ -94,7 +94,8 @@ fn parse_args(args: &[String]) -> Result<SelfUpdateArgs> {
 fn run(parent_pid: u32, source: &Path, target: &Path) -> Result<()> {
     wait_for_exit(parent_pid);
     replace_exe(source, target)?;
-    reregister_service(target)?;
+    // 尽力刷新服务二进制，但不再是升级成败的条件（见 reregister_service 说明）。
+    reregister_service(target);
     Ok(())
 }
 
@@ -185,8 +186,13 @@ fn copy_with_retry(source: &Path, destination: &Path) -> Result<()> {
     Err(last).context("覆盖桌面端失败：目标文件长时间被占用")
 }
 
-/// 提权重跑"修复服务安装"，登记新 exe 的 SHA256 并刷新内嵌的服务二进制。
-fn reregister_service(target: &Path) -> Result<()> {
+/// 尽力提权重跑"修复服务安装"，刷新内嵌的服务二进制。
+///
+/// 桌面端 exe 的哈希登记不再依赖这一步：服务端已在身份校验通过时自行刷新哈希，
+/// 新 exe 首连即可恢复授权。因此提权失败（用户取消、受限会话拒绝 UAC）只降级为
+/// 告警，不再让整个升级判定失败——否则升级明明完成了，却被 UAC 挡住而报错。
+/// 服务二进制的刷新仍需提权；失败时旧服务继续运行，下次在管理窗口点修复即可补齐。
+fn reregister_service(target: &Path) {
     let result_file = std::env::temp_dir().join(format!(
         "qinglink-update-register-{}.txt",
         std::process::id()
@@ -201,14 +207,17 @@ fn reregister_service(target: &Path) -> Result<()> {
     match result {
         Ok(()) => {
             if let Some(error) = detail.strip_prefix("error:") {
-                bail!("重新登记服务失败：{error}");
+                tracing::warn!(
+                    error,
+                    "刷新服务二进制失败；桌面端授权不受影响，可在管理窗口修复服务"
+                );
+            } else {
+                tracing::info!("升级后服务二进制已刷新");
             }
-            Ok(())
         }
-        Err(qinglink_windows::elevation::ElevationError::Cancelled) => {
-            bail!("用户取消了服务重新登记的 UAC 授权")
+        Err(error) => {
+            tracing::warn!(%error, "跳过提权刷新服务二进制（授权由服务自动重登记）；可在管理窗口修复服务");
         }
-        Err(error) => bail!("重新登记服务失败：{error}"),
     }
 }
 

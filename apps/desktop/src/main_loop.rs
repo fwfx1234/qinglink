@@ -203,7 +203,14 @@ impl Loop<'_> {
     /// 面板是模态的，自带消息循环并在其中读手柄；返回前这条线程的主循环暂停，
     /// 托盘与配对事件不处理，属于用户正在操作的正常停顿。面板内部的服务调用与
     /// 进程结束都由 nsh_panel 的桥接层放到后台线程，不在 main 线程做阻塞 IO。
+    /// 管理服务里的手柄窗口开关关闭时，仍排空事件以消费上升沿，但不唤起面板。
     fn drain_gamepad_events(&mut self) {
+        if !self.state.settings.gamepad_panel() {
+            if let Some(watcher) = self.gamepad.as_mut() {
+                let _ = watcher.drain();
+            }
+            return;
+        }
         let Some(watcher) = self.gamepad.as_mut() else {
             return;
         };

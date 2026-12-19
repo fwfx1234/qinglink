@@ -30,10 +30,21 @@ pub(super) fn run_action(
             client.reconnect();
             Ok(JsonValue::Null)
         }
-        "repair" => repair_service(&state.install_state).map(JsonValue::from),
-        "restart_service" => input_install::restart_service_elevated()
-            .map(JsonValue::from)
-            .map_err(|error| format!("重启服务失败：{error}")),
+        "repair" => {
+            let message = repair_service(&state.install_state)?;
+            // 修复会重装服务并重写 trusted-desktop.json（登记当前桌面端 hash）。
+            // 主动重连让桌面端立刻丢弃旧的能力缓存并重新协商；否则 worker 要等退避
+            // 结束才会再试，界面会出现"服务已修好却依然读不到状态"。
+            client.reconnect();
+            Ok(JsonValue::from(message))
+        }
+        "restart_service" => {
+            let message = input_install::restart_service_elevated()
+                .map_err(|error| format!("重启服务失败：{error}"))?;
+            // 服务重启后管道句柄全换，旧连接已失效；同样立即重连恢复管理通道。
+            client.reconnect();
+            Ok(JsonValue::from(message))
+        }
         "exit_desktop" => {
             crate::nsh_admin::request_exit();
             Ok(JsonValue::Null)
@@ -125,6 +136,15 @@ pub(super) fn run_action(
             };
             result.map_err(|error| format!("设置开机自启失败：{error}"))?;
             state.settings.set_autostart(enabled);
+            Ok(JsonValue::from(enabled))
+        }
+        "gamepad_panel" => {
+            // 先写镜像让 Xbox 键立即停止/恢复唤起，再持久化，下次启动沿用。
+            state.settings.set_gamepad_panel(enabled);
+            state
+                .preferences
+                .set_gamepad_panel_enabled(enabled)
+                .map_err(|error| format!("保存手柄窗口设置失败：{error}"))?;
             Ok(JsonValue::from(enabled))
         }
         "clear_logs" => state

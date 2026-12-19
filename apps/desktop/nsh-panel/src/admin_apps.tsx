@@ -24,7 +24,7 @@ import {
 import { ADMIN_C as C } from "./types";
 import { AppGlyph, Badge, Button, Card, EmptyBlock, ErrorBanner, inputStyle, LoadState, RowActions } from "./admin_ui";
 
-function KindTab(props: { kind: "game" | "app"; label: string; count: string }) {
+function kindTab(props: { kind: "game" | "app"; label: string; count: string }) {
   const active = appKind() === props.kind;
   return (
     <View
@@ -79,7 +79,7 @@ function DetailMeta(props: { label: string; value: string }) {
   );
 }
 
-function AppDetail(props: { item: any; icon?: string }) {
+function appDetail(props: { item: any; icon?: string }) {
   const item = props.item;
   if (!item) {
     return (
@@ -180,7 +180,7 @@ function AppDetail(props: { item: any; icon?: string }) {
   );
 }
 
-export function AppsPage() {
+export function appsPage() {
   const page = apps();
   const failure = error();
   if (page === null) {
@@ -189,7 +189,6 @@ export function AppsPage() {
         title="正在读取应用列表…"
         error={failure}
         onRetry={() => { void refresh(); }}
-        onRepair={() => { void action("repair"); }}
       />
     );
   }
@@ -200,8 +199,8 @@ export function AppsPage() {
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <RowActions style={{ marginBottom: 12, alignItems: "center" }}>
-        <KindTab kind="game" label="游戏" count={String(stats?.game?.total ?? "—")} />
-        <KindTab kind="app" label="应用" count={String(stats?.app?.total ?? "—")} />
+        {kindTab({ kind: "game", label: "游戏", count: String(stats?.game?.total ?? "—") })}
+        {kindTab({ kind: "app", label: "应用", count: String(stats?.app?.total ?? "—") })}
         <View style={{ flex: 1 }} />
         <Button
           label="重新扫描该类别"
@@ -238,7 +237,6 @@ export function AppsPage() {
       <ErrorBanner
         text={failure}
         onRetry={() => { void refresh(); }}
-        onRepair={() => { void action("repair"); }}
       />
 
       <View style={{ flex: 1, flexDirection: "row", gap: 14, minHeight: 0 }}>
@@ -265,7 +263,7 @@ export function AppsPage() {
         </View>
         <View style={{ width: 360, minHeight: 0 }}>
           <Scroll style={{ flex: 1 }}>
-            <AppDetail item={selected} icon={selected ? icons[selected.id] : undefined} />
+            {appDetail({ item: selected, icon: selected ? icons[selected.id] : undefined })}
           </Scroll>
         </View>
       </View>

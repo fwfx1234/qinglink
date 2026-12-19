@@ -23,3 +23,5 @@
 # 工程审查报告属过程产物而非软件文档，保存在仓库外的 ../qinglink-deliverables/，
 # 不要让 AI 工作流把它们重新写回仓库时混进提交。
 /deliverables/
+# 桌面端打包产物由 GitHub Actions 生成并上传到 Release；本地打包只用于验证，不入库。
+/release-assets/

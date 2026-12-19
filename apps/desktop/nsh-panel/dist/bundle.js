@@ -30,7 +30,7 @@ const SECTION_SUBTITLE = {
 	apps: "管理本机游戏与应用：图标、名称、隐藏与增删",
 	devices: "已配对设备与等待确认的配对请求",
 	logs: "查询本机内存日志并清理",
-	settings: "开机自启、保持唤醒与调试日志",
+	settings: "开机自启、手柄窗口、保持唤醒与调试日志",
 	diagnostics: "链路、服务安装与目录健康检查"
 };
 const section = signal("overview");
@@ -153,6 +153,16 @@ async function refresh() {
 	error.update(() => "");
 	await reload();
 }
+/** 需要等服务端重新握手后才能读到新状态的动作。 */
+const RECONNECT_ACTIONS = /* @__PURE__ */ new Set([
+	"repair",
+	"restart_service",
+	"reconnect"
+]);
+/** 给后台重连留一点时间再读取，避免立刻读到旧的未授权/断连缓存。 */
+function settle() {
+	return new Promise((resolve) => setTimeout(resolve, 400));
+}
 async function action(name, data = {}) {
 	message$1.update(() => "");
 	error.update(() => "");
@@ -164,6 +174,7 @@ async function action(name, data = {}) {
 	if (result === void 0) return void 0;
 	if (typeof result === "string" && result) message$1.update(() => result);
 	else message$1.update(() => "操作已完成");
+	if (RECONNECT_ACTIONS.has(name)) await settle();
 	await reload();
 	return result;
 }
@@ -709,7 +720,7 @@ function ErrorBanner(props) {
 //#endregion
 //#region src/admin_apps.tsx
 const __nsh_ht0$1 = template(["view", { style: { flex: 1 } }]);
-function KindTab(props) {
+function kindTab(props) {
 	const active = appKind() === props.kind;
 	return (() => {
 		const __nsh_hv0 = element("view");
@@ -843,7 +854,7 @@ function DetailMeta(props) {
 		return __nsh_hv8;
 	})();
 }
-function AppDetail(props) {
+function appDetail(props) {
 	const item = props.item;
 	if (!item) return component(Card, {
 		title: "条目详情",
@@ -1134,7 +1145,7 @@ function AppDetail(props) {
 		return __nsh_hv11;
 	})();
 }
-function AppsPage() {
+function appsPage() {
 	const page = apps();
 	const failure = error();
 	if (page === null) return component(LoadState, {
@@ -1142,9 +1153,6 @@ function AppsPage() {
 		error: failure,
 		onRetry: () => {
 			refresh();
-		},
-		onRepair: () => {
-			action("repair");
 		}
 	});
 	const list = listItems(page);
@@ -1249,11 +1257,9 @@ function AppsPage() {
 		});
 		const __nsh_hv38 = element("scroll");
 		prop(__nsh_hv38, "style", { flex: 1 });
-		insert(__nsh_hv38, component(AppDetail, {
+		insert(__nsh_hv38, () => appDetail({
 			item: selected,
-			get icon() {
-				return selected ? icons[selected.id] : void 0;
-			}
+			icon: selected ? icons[selected.id] : void 0
 		}));
 		append(__nsh_hv37, __nsh_hv38);
 		append(__nsh_hv34, __nsh_hv35);
@@ -1268,19 +1274,15 @@ function AppsPage() {
 			},
 			get children() {
 				return [
-					component(KindTab, {
+					() => kindTab({
 						kind: "game",
 						label: "游戏",
-						get count() {
-							return String(stats?.game?.total ?? "—");
-						}
+						count: String(stats?.game?.total ?? "—")
 					}),
-					component(KindTab, {
+					() => kindTab({
 						kind: "app",
 						label: "应用",
-						get count() {
-							return String(stats?.app?.total ?? "—");
-						}
+						count: String(stats?.app?.total ?? "—")
 					}),
 					clone(__nsh_ht0$1),
 					component(Button, {
@@ -1296,9 +1298,6 @@ function AppsPage() {
 			text: failure,
 			onRetry: () => {
 				refresh();
-			},
-			onRepair: () => {
-				action("repair");
 			}
 		}), __nsh_hv34);
 		return __nsh_hv28;
@@ -1358,7 +1357,7 @@ function DeviceRow(props) {
 		return __nsh_hv0;
 	})();
 }
-function DevicesPage() {
+function devicesPage() {
 	const page = devices();
 	const failure = error();
 	if (page === null) return component(LoadState, {
@@ -1366,9 +1365,6 @@ function DevicesPage() {
 		error: failure,
 		onRetry: () => {
 			refresh();
-		},
-		onRepair: () => {
-			action("repair");
 		}
 	});
 	const list = listItems(page);
@@ -1387,9 +1383,6 @@ function DevicesPage() {
 				text: failure,
 				onRetry: () => {
 					refresh();
-				},
-				onRepair: () => {
-					action("repair");
 				}
 			}),
 			component(Card, {
@@ -1600,7 +1593,7 @@ function LogRow(props) {
 		return __nsh_hv14;
 	})();
 }
-function LogsPage() {
+function logsPage() {
 	const page = logs();
 	const failure = error();
 	if (page === null) return component(LoadState, {
@@ -1692,7 +1685,7 @@ const SECTION_GLYPH = {
 	settings: "⚙",
 	diagnostics: "✦"
 };
-function NavItem(props) {
+function navItem(props) {
 	const active = section() === props.item;
 	return (() => {
 		const __nsh_hv0 = element("view");
@@ -1736,7 +1729,7 @@ function NavItem(props) {
 		return __nsh_hv0;
 	})();
 }
-function Nav() {
+function nav() {
 	return (() => {
 		const __nsh_hv4 = element("view");
 		bindProp(__nsh_hv4, "style", () => ({
@@ -1800,65 +1793,83 @@ function Nav() {
 		bindProp(__nsh_hv15, "style", () => ({
 			color: ADMIN_C.faint,
 			fontSize: 10,
+			marginTop: 6,
+			marginBottom: 12,
+			textAlign: "center"
+		}));
+		const __nsh_hv16 = text("读不到服务时点这里重装并重新授权");
+		append(__nsh_hv15, __nsh_hv16);
+		const __nsh_hv17 = element("text");
+		bindProp(__nsh_hv17, "style", () => ({
+			color: ADMIN_C.faint,
+			fontSize: 10,
 			marginTop: 8,
 			marginBottom: 16,
 			textAlign: "center"
 		}));
-		const __nsh_hv16 = text("左键再次点击托盘可回到这里");
-		append(__nsh_hv15, __nsh_hv16);
+		const __nsh_hv18 = text("左键再次点击托盘可回到这里");
+		append(__nsh_hv17, __nsh_hv18);
 		append(__nsh_hv4, __nsh_hv5);
 		append(__nsh_hv4, __nsh_hv12);
 		append(__nsh_hv4, __nsh_hv13);
 		append(__nsh_hv4, __nsh_hv14);
 		append(__nsh_hv4, __nsh_hv15);
-		insert(__nsh_hv4, () => SECTIONS.map((item) => component(NavItem, {
+		append(__nsh_hv4, __nsh_hv17);
+		insert(__nsh_hv4, () => SECTIONS.map((item) => navItem({
 			item,
 			onPress: () => switchSection(item)
 		})), __nsh_hv13);
+		insert(__nsh_hv4, component(Button, {
+			label: "安装 / 修复服务",
+			kind: "primary",
+			onPress: () => {
+				action("repair");
+			}
+		}), __nsh_hv15);
 		insert(__nsh_hv4, component(Button, {
 			label: "关闭管理窗口",
 			onPress: () => {
 				invoke$1("close_panel");
 			}
-		}), __nsh_hv15);
+		}), __nsh_hv17);
 		return __nsh_hv4;
 	})();
 }
-function Header$1() {
+function header() {
 	const status = message$1();
 	return (() => {
-		const __nsh_hv17 = element("view");
-		prop(__nsh_hv17, "style", {
+		const __nsh_hv19 = element("view");
+		prop(__nsh_hv19, "style", {
 			flexDirection: "row",
 			alignItems: "center",
 			justifyContent: "space-between",
 			marginBottom: 16
 		});
-		const __nsh_hv18 = element("view");
-		prop(__nsh_hv18, "style", { flex: 1 });
-		const __nsh_hv19 = element("text");
-		bindProp(__nsh_hv19, "style", () => ({
+		const __nsh_hv20 = element("view");
+		prop(__nsh_hv20, "style", { flex: 1 });
+		const __nsh_hv21 = element("text");
+		bindProp(__nsh_hv21, "style", () => ({
 			color: ADMIN_C.text,
 			fontSize: 24,
 			fontWeight: "bold"
 		}));
-		insert(__nsh_hv19, () => SECTION_LABEL[section()]);
-		const __nsh_hv20 = element("text");
-		bindProp(__nsh_hv20, "style", () => ({
+		insert(__nsh_hv21, () => SECTION_LABEL[section()]);
+		const __nsh_hv22 = element("text");
+		bindProp(__nsh_hv22, "style", () => ({
 			color: ADMIN_C.muted,
 			fontSize: 12,
 			marginTop: 4
 		}));
-		insert(__nsh_hv20, () => SECTION_SUBTITLE[section()]);
-		append(__nsh_hv18, __nsh_hv19);
-		append(__nsh_hv18, __nsh_hv20);
-		const __nsh_hv21 = element("view");
-		prop(__nsh_hv21, "style", {
+		insert(__nsh_hv22, () => SECTION_SUBTITLE[section()]);
+		append(__nsh_hv20, __nsh_hv21);
+		append(__nsh_hv20, __nsh_hv22);
+		const __nsh_hv23 = element("view");
+		prop(__nsh_hv23, "style", {
 			flexDirection: "row",
 			alignItems: "center",
 			gap: 8
 		});
-		insert(__nsh_hv21, [() => busy$1() ? component(Badge, {
+		insert(__nsh_hv23, [() => busy$1() ? component(Badge, {
 			label: "处理中…",
 			tone: "gold"
 		}) : null, () => status ? component(Badge, {
@@ -1867,36 +1878,32 @@ function Header$1() {
 				return status.startsWith("失败") ? "danger" : "accent";
 			}
 		}) : null]);
-		append(__nsh_hv17, __nsh_hv18);
-		append(__nsh_hv17, __nsh_hv21);
-		return __nsh_hv17;
+		append(__nsh_hv19, __nsh_hv20);
+		append(__nsh_hv19, __nsh_hv23);
+		return __nsh_hv19;
 	})();
 }
 function SectionLabel(props) {
 	return (() => {
-		const __nsh_hv22 = element("text");
-		bindProp(__nsh_hv22, "style", () => ({
+		const __nsh_hv24 = element("text");
+		bindProp(__nsh_hv24, "style", () => ({
 			color: ADMIN_C.muted,
 			fontSize: 12,
 			marginBottom: 8
 		}));
-		insert(__nsh_hv22, () => props.text);
-		return __nsh_hv22;
+		insert(__nsh_hv24, () => props.text);
+		return __nsh_hv24;
 	})();
 }
-function Overview() {
+function overview() {
 	const snap = snapshot();
 	const failure = error();
-	const repair = () => {
-		action("repair");
-	};
 	if (!snap) return component(LoadState, {
 		title: "正在读取服务状态…",
 		error: failure,
 		onRetry: () => {
 			refresh();
-		},
-		onRepair: repair
+		}
 	});
 	const service = snap.service ?? {};
 	const remote = snap.remote ?? {};
@@ -1910,14 +1917,14 @@ function Overview() {
 	const networkReady = Boolean(remote.network_ready ?? service.network_ready);
 	const healthy = connected && !paused && !remoteError;
 	return (() => {
-		const __nsh_hv23 = element("scroll");
-		prop(__nsh_hv23, "style", { flex: 1 });
-		const __nsh_hv30 = element("view");
-		prop(__nsh_hv30, "style", {
+		const __nsh_hv25 = element("scroll");
+		prop(__nsh_hv25, "style", { flex: 1 });
+		const __nsh_hv32 = element("view");
+		prop(__nsh_hv32, "style", {
 			flexDirection: "row",
 			marginBottom: 14
 		});
-		insert(__nsh_hv30, [
+		insert(__nsh_hv32, [
 			component(StatCard, {
 				label: "游戏",
 				get value() {
@@ -1955,145 +1962,153 @@ function Overview() {
 				}
 			})
 		]);
-		append(__nsh_hv23, __nsh_hv30);
-		insert(__nsh_hv23, [component(ErrorBanner, {
-			text: failure,
-			onRetry: () => {
-				refresh();
-			},
-			onRepair: repair
-		}), component(Card, {
-			get style() {
-				return {
-					backgroundColor: healthy ? ADMIN_C.card : ADMIN_C.surface,
-					borderColor: healthy ? ADMIN_C.border : ADMIN_C.danger
-				};
-			},
-			get children() {
-				return (() => {
-					const __nsh_hv24 = element("view");
-					prop(__nsh_hv24, "style", {
-						flexDirection: "row",
-						alignItems: "center"
-					});
-					const __nsh_hv25 = element("view");
-					bindProp(__nsh_hv25, "style", () => ({
-						width: 12,
-						height: 12,
-						borderRadius: 6,
-						marginRight: 12,
-						backgroundColor: healthy ? ADMIN_C.running : paused ? ADMIN_C.gold : ADMIN_C.danger
-					}));
-					const __nsh_hv26 = element("view");
-					prop(__nsh_hv26, "style", { flex: 1 });
-					const __nsh_hv27 = element("text");
-					bindProp(__nsh_hv27, "style", () => ({
-						color: ADMIN_C.text,
-						fontSize: 18,
-						fontWeight: "bold"
-					}));
-					insert(__nsh_hv27, healthy ? "服务运行正常" : paused ? "服务已暂停" : remoteError ? "服务管理接口未授权或不可用" : "服务暂不可用");
-					const __nsh_hv28 = element("text");
-					bindProp(__nsh_hv28, "style", () => ({
-						color: ADMIN_C.muted,
-						fontSize: 12,
-						marginTop: 4
-					}));
-					insert(__nsh_hv28, [() => linkLabel(service), () => service.last_error ? ` · ${service.last_error}` : ""]);
-					append(__nsh_hv26, __nsh_hv27);
-					append(__nsh_hv26, __nsh_hv28);
-					insert(__nsh_hv26, () => remoteError && !paused ? (() => {
+		append(__nsh_hv25, __nsh_hv32);
+		insert(__nsh_hv25, [
+			component(ErrorBanner, {
+				text: failure,
+				onRetry: () => {
+					refresh();
+				}
+			}),
+			() => remoteError && !failure ? component(ErrorBanner, {
+				text: `服务管理通道不可用：${remoteError}。请点左侧「安装 / 修复服务」完成重装与重新授权。`,
+				onRetry: () => {
+					refresh();
+				}
+			}) : null,
+			component(Card, {
+				get style() {
+					return {
+						backgroundColor: healthy ? ADMIN_C.card : ADMIN_C.surface,
+						borderColor: healthy ? ADMIN_C.border : ADMIN_C.danger
+					};
+				},
+				get children() {
+					return (() => {
+						const __nsh_hv26 = element("view");
+						prop(__nsh_hv26, "style", {
+							flexDirection: "row",
+							alignItems: "center"
+						});
+						const __nsh_hv27 = element("view");
+						bindProp(__nsh_hv27, "style", () => ({
+							width: 12,
+							height: 12,
+							borderRadius: 6,
+							marginRight: 12,
+							backgroundColor: healthy ? ADMIN_C.running : paused ? ADMIN_C.gold : ADMIN_C.danger
+						}));
+						const __nsh_hv28 = element("view");
+						prop(__nsh_hv28, "style", { flex: 1 });
 						const __nsh_hv29 = element("text");
 						bindProp(__nsh_hv29, "style", () => ({
-							color: ADMIN_C.danger,
+							color: ADMIN_C.text,
+							fontSize: 18,
+							fontWeight: "bold"
+						}));
+						insert(__nsh_hv29, healthy ? "服务运行正常" : paused ? "服务已暂停" : remoteError ? "服务管理接口未授权或不可用" : "服务暂不可用");
+						const __nsh_hv30 = element("text");
+						bindProp(__nsh_hv30, "style", () => ({
+							color: ADMIN_C.muted,
 							fontSize: 12,
 							marginTop: 4
 						}));
-						insert(__nsh_hv29, remoteError);
-						return __nsh_hv29;
-					})() : null);
-					append(__nsh_hv24, __nsh_hv25);
-					append(__nsh_hv24, __nsh_hv26);
-					insert(__nsh_hv24, component(RowActions, { get children() {
-						return [
-							component(Button, {
-								label: paused ? "恢复服务" : "暂停服务",
-								onPress: () => {
-									action(paused ? "resume" : "pause");
-								}
-							}),
-							component(Button, {
-								label: "重新连接",
-								onPress: () => {
-									action("reconnect");
-								}
-							}),
-							component(Button, {
-								label: "刷新",
-								kind: "primary",
-								onPress: () => {
-									refresh();
-								}
-							})
-						];
-					} }));
-					return __nsh_hv24;
-				})();
-			}
-		})], __nsh_hv30);
-		insert(__nsh_hv23, [
+						insert(__nsh_hv30, [() => linkLabel(service), () => service.last_error ? ` · ${service.last_error}` : ""]);
+						append(__nsh_hv28, __nsh_hv29);
+						append(__nsh_hv28, __nsh_hv30);
+						insert(__nsh_hv28, () => remoteError && !paused ? (() => {
+							const __nsh_hv31 = element("text");
+							bindProp(__nsh_hv31, "style", () => ({
+								color: ADMIN_C.danger,
+								fontSize: 12,
+								marginTop: 4
+							}));
+							insert(__nsh_hv31, remoteError);
+							return __nsh_hv31;
+						})() : null);
+						append(__nsh_hv26, __nsh_hv27);
+						append(__nsh_hv26, __nsh_hv28);
+						insert(__nsh_hv26, component(RowActions, { get children() {
+							return [
+								component(Button, {
+									label: paused ? "恢复服务" : "暂停服务",
+									onPress: () => {
+										action(paused ? "resume" : "pause");
+									}
+								}),
+								component(Button, {
+									label: "重新连接",
+									onPress: () => {
+										action("reconnect");
+									}
+								}),
+								component(Button, {
+									label: "刷新",
+									kind: "primary",
+									onPress: () => {
+										refresh();
+									}
+								})
+							];
+						} }));
+						return __nsh_hv26;
+					})();
+				}
+			})
+		], __nsh_hv32);
+		insert(__nsh_hv25, [
 			() => pending ? component(Card, {
 				title: "待确认的配对请求",
 				get children() {
 					return (() => {
-						const __nsh_hv31 = element("view");
-						prop(__nsh_hv31, "style", {
+						const __nsh_hv33 = element("view");
+						prop(__nsh_hv33, "style", {
 							flexDirection: "row",
 							alignItems: "center",
 							justifyContent: "space-between"
 						});
-						const __nsh_hv32 = element("view");
-						const __nsh_hv33 = element("text");
-						bindProp(__nsh_hv33, "style", () => ({
+						const __nsh_hv34 = element("view");
+						const __nsh_hv35 = element("text");
+						bindProp(__nsh_hv35, "style", () => ({
 							color: ADMIN_C.text,
 							fontSize: 14,
 							fontWeight: "600"
 						}));
-						insert(__nsh_hv33, () => pending.device_name || "未知设备");
-						const __nsh_hv34 = element("text");
-						bindProp(__nsh_hv34, "style", () => ({
+						insert(__nsh_hv35, () => pending.device_name || "未知设备");
+						const __nsh_hv36 = element("text");
+						bindProp(__nsh_hv36, "style", () => ({
 							color: ADMIN_C.faint,
 							fontSize: 11,
 							marginTop: 3
 						}));
-						insert(__nsh_hv34, () => pending.device_id);
-						append(__nsh_hv32, __nsh_hv33);
-						append(__nsh_hv32, __nsh_hv34);
-						const __nsh_hv35 = element("view");
-						prop(__nsh_hv35, "style", {
+						insert(__nsh_hv36, () => pending.device_id);
+						append(__nsh_hv34, __nsh_hv35);
+						append(__nsh_hv34, __nsh_hv36);
+						const __nsh_hv37 = element("view");
+						prop(__nsh_hv37, "style", {
 							flexDirection: "row",
 							alignItems: "center",
 							gap: 14
 						});
-						const __nsh_hv36 = element("text");
-						bindProp(__nsh_hv36, "style", () => ({
+						const __nsh_hv38 = element("text");
+						bindProp(__nsh_hv38, "style", () => ({
 							color: ADMIN_C.accent,
 							fontSize: 30,
 							fontWeight: "bold",
 							letterSpacing: 5
 						}));
-						insert(__nsh_hv36, () => pending.pin || "------");
-						append(__nsh_hv35, __nsh_hv36);
-						insert(__nsh_hv35, component(Button, {
+						insert(__nsh_hv38, () => pending.pin || "------");
+						append(__nsh_hv37, __nsh_hv38);
+						insert(__nsh_hv37, component(Button, {
 							label: "取消配对",
 							kind: "danger",
 							onPress: () => {
 								action("cancel_pairing", { id: pending.request_id });
 							}
 						}));
-						append(__nsh_hv31, __nsh_hv32);
-						append(__nsh_hv31, __nsh_hv35);
-						return __nsh_hv31;
+						append(__nsh_hv33, __nsh_hv34);
+						append(__nsh_hv33, __nsh_hv37);
+						return __nsh_hv33;
 					})();
 				}
 			}) : null,
@@ -2168,28 +2183,22 @@ function Overview() {
 						component(RowActions, {
 							style: { marginTop: 12 },
 							get children() {
-								return [component(Button, {
-									label: "修复服务 / 重新授权",
-									kind: "primary",
-									onPress: () => {
-										action("repair");
-									}
-								}), component(Button, {
+								return component(Button, {
 									label: "重启服务",
 									onPress: () => {
 										action("restart_service");
 									}
-								})];
+								});
 							}
 						})
 					];
 				}
 			})
 		]);
-		return __nsh_hv23;
+		return __nsh_hv25;
 	})();
 }
-function Settings() {
+function settings() {
 	const snap = snapshot();
 	const settings = snap?.settings ?? {};
 	if (!snap) return component(LoadState, {
@@ -2199,24 +2208,18 @@ function Settings() {
 		},
 		onRetry: () => {
 			refresh();
-		},
-		onRepair: () => {
-			action("repair");
 		}
 	});
 	return (() => {
-		const __nsh_hv37 = element("scroll");
-		prop(__nsh_hv37, "style", { flex: 1 });
-		insert(__nsh_hv37, [
+		const __nsh_hv39 = element("scroll");
+		prop(__nsh_hv39, "style", { flex: 1 });
+		insert(__nsh_hv39, [
 			component(ErrorBanner, {
 				get text() {
 					return error();
 				},
 				onRetry: () => {
 					refresh();
-				},
-				onRepair: () => {
-					action("repair");
 				}
 			}),
 			component(Card, {
@@ -2242,6 +2245,16 @@ function Settings() {
 							},
 							onPress: () => {
 								action("keep_awake", { enabled: !settings.keep_awake });
+							}
+						}),
+						component(ToggleRow, {
+							label: "手柄窗口",
+							detail: "按 Xbox 键唤起手柄快捷面板；关闭后仍可用托盘打开管理窗口",
+							get enabled() {
+								return settings.gamepad_panel !== false;
+							},
+							onPress: () => {
+								action("gamepad_panel", { enabled: settings.gamepad_panel === false });
 							}
 						}),
 						component(ToggleRow, {
@@ -2287,10 +2300,10 @@ function Settings() {
 				}
 			})
 		]);
-		return __nsh_hv37;
+		return __nsh_hv39;
 	})();
 }
-function Diagnostics() {
+function diagnostics() {
 	const snap = snapshot();
 	if (!snap) return component(LoadState, {
 		title: "正在收集诊断信息…",
@@ -2299,27 +2312,21 @@ function Diagnostics() {
 		},
 		onRetry: () => {
 			refresh();
-		},
-		onRepair: () => {
-			action("repair");
 		}
 	});
 	const service = snap.service ?? {};
 	const install = snap.install ?? {};
 	const logsStats = snap.logs ?? {};
 	return (() => {
-		const __nsh_hv38 = element("scroll");
-		prop(__nsh_hv38, "style", { flex: 1 });
-		insert(__nsh_hv38, [
+		const __nsh_hv40 = element("scroll");
+		prop(__nsh_hv40, "style", { flex: 1 });
+		insert(__nsh_hv40, [
 			component(ErrorBanner, {
 				get text() {
 					return error();
 				},
 				onRetry: () => {
 					refresh();
-				},
-				onRepair: () => {
-					action("repair");
 				}
 			}),
 			component(Card, {
@@ -2369,27 +2376,18 @@ function Diagnostics() {
 						component(RowActions, {
 							style: { marginTop: 12 },
 							get children() {
-								return [
-									component(Button, {
-										label: "重新读取",
-										kind: "primary",
-										onPress: () => {
-											refresh();
-										}
-									}),
-									component(Button, {
-										label: "重新连接",
-										onPress: () => {
-											action("reconnect");
-										}
-									}),
-									component(Button, {
-										label: "修复服务 / 重新授权",
-										onPress: () => {
-											action("repair");
-										}
-									})
-								];
+								return [component(Button, {
+									label: "重新读取",
+									kind: "primary",
+									onPress: () => {
+										refresh();
+									}
+								}), component(Button, {
+									label: "重新连接",
+									onPress: () => {
+										action("reconnect");
+									}
+								})];
 							}
 						})
 					];
@@ -2494,45 +2492,45 @@ function Diagnostics() {
 				}
 			})
 		]);
-		return __nsh_hv38;
+		return __nsh_hv40;
 	})();
 }
-function Content() {
+function content() {
 	const current = section();
-	if (current === "apps") return component(AppsPage, {});
-	if (current === "devices") return component(DevicesPage, {});
-	if (current === "logs") return component(LogsPage, {});
-	if (current === "settings") return component(Settings, {});
-	if (current === "diagnostics") return component(Diagnostics, {});
-	return component(Overview, {});
+	if (current === "apps") return appsPage();
+	if (current === "devices") return devicesPage();
+	if (current === "logs") return logsPage();
+	if (current === "settings") return settings();
+	if (current === "diagnostics") return diagnostics();
+	return overview();
 }
 function AdminApp() {
 	initAdmin();
 	return (() => {
-		const __nsh_hv39 = element("view");
-		prop(__nsh_hv39, "testID", "admin-root");
-		bindProp(__nsh_hv39, "style", () => ({
+		const __nsh_hv41 = element("view");
+		prop(__nsh_hv41, "testID", "admin-root");
+		bindProp(__nsh_hv41, "style", () => ({
 			flex: 1,
 			flexDirection: "row",
 			backgroundColor: ADMIN_C.bg
 		}));
-		const __nsh_hv40 = element("view");
-		prop(__nsh_hv40, "style", {
+		const __nsh_hv42 = element("view");
+		prop(__nsh_hv42, "style", {
 			flex: 1,
 			minHeight: 0,
 			padding: 24
 		});
-		const __nsh_hv41 = element("view");
-		prop(__nsh_hv41, "style", {
+		const __nsh_hv43 = element("view");
+		prop(__nsh_hv43, "style", {
 			flex: 1,
 			minHeight: 0
 		});
-		insert(__nsh_hv41, component(Content, {}));
-		append(__nsh_hv40, __nsh_hv41);
-		insert(__nsh_hv40, component(Header$1, {}), __nsh_hv41);
-		append(__nsh_hv39, __nsh_hv40);
-		insert(__nsh_hv39, component(Nav, {}), __nsh_hv40);
-		return __nsh_hv39;
+		insert(__nsh_hv43, () => content());
+		append(__nsh_hv42, __nsh_hv43);
+		insert(__nsh_hv42, () => header(), __nsh_hv43);
+		append(__nsh_hv41, __nsh_hv42);
+		insert(__nsh_hv41, () => nav(), __nsh_hv42);
+		return __nsh_hv41;
 	})();
 }
 

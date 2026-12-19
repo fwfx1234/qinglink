@@ -368,7 +368,9 @@ target\debug\QingLink.exe --check-service
 2. 若报 `the embedding app did not answer`，说明 Rust handler 没有 `resolve` / `reject`。
 3. 若报 `ERR_ACCESS_DENIED`，说明 `nsh.json` 的 `capabilities.host` 少声明了该函数，
    或 `dist/capabilities.json` 没有随 `nsh build` 更新。
-4. 若报"服务未授权当前桌面端"，在面板「管理」页选择「修复服务 / 重新授权」。
+4. 若报"服务未授权当前桌面端"，先看日志里的身份失败原因：哈希失配已由服务自愈，
+   重新连接即可；若是映像路径不符或登记文件缺失，从托盘打开管理窗口，点侧边栏
+   「安装 / 修复服务」。
 
 ### 托盘图标看不见
 
@@ -407,7 +409,7 @@ target\debug\QingLink.exe --check-service
 sc.exe query QingLinkService
 ```
 
-若未安装，按 Xbox 键打开面板，切到「管理」页选择「修复服务 / 重新授权」（会弹 UAC）。
+若未安装，左键点击托盘打开管理窗口，点侧边栏「安装 / 修复服务」（会弹 UAC）。
 
 ### 游戏列表为空、设备与配对不可用
 
@@ -427,9 +429,9 @@ sc.exe query QingLinkService
    "install_state": { "available": true, "service_binary_matches": true, "service_running": true }
    ```
 
-   **要升级就重装**：在面板「管理」页选择「修复服务 / 重新授权」即可。修好的前提是
-   `apps/desktop/assets/input/QingLinkService.exe` 本身是新的（见下节）。不升级也能用
-   旧服务支持的那部分功能。
+   **要升级就重装**：在管理窗口点侧边栏「安装 / 修复服务」即可。修好的前提是
+   `apps/desktop/assets/input/QingLinkService.exe` 本身是新的（见下节）。桌面端 exe 的
+   授权会由服务自动刷新，无需额外重新授权。不升级也能用旧服务支持的那部分功能。
 
 最快的确诊方式：
 
@@ -487,15 +489,17 @@ Copy-Item .\target\debug\QingLinkService.exe .\apps\desktop\assets\input\QingLin
 # 3. 重建桌面端（build.rs 会重新内嵌资源；资源比服务源码旧时会打印 cargo:warning）
 cargo build -p qinglink-desktop --bin QingLink
 
-# 4. 启动新的桌面端，按 Xbox 键打开面板，在「管理」页点「修复服务 / 重新授权」，确认 UAC
+# 4. 启动新的桌面端（无需再手动重新授权）
 
 # 5. 验证
 target\debug\QingLink.exe --check-service   # 期望 probe.ok = true
 ```
 
-第 3 步必须**最后**做：`C:\Program Files\QingLink\Input\trusted-desktop.json` 里记录的是
-桌面端可执行文件的 SHA256，服务的每次安装都会重新登记它。更换 exe 后哈希会失效，此时面板
-会提示服务未授权；在「管理」页再点一次「修复服务 / 重新授权」即可。
+第 3 步必须**最后**做：新 exe 首次连接服务时，若会话身份与映像路径校验通过但
+`C:\Program Files\QingLink\Input\trusted-desktop.json` 里的 SHA256 与旧 exe 不符，服务会
+自行原子刷新登记——因此重新打包后**不必再点「修复服务 / 重新授权」**。只有映像路径变化
+（换了运行位置）或登记文件缺失时才需要提权重装：从托盘打开管理窗口，点侧边栏常驻的
+「安装 / 修复服务」。若同时更新了服务二进制，也用这个入口补装。
 
 ### 退出桌面端后服务也没了
 

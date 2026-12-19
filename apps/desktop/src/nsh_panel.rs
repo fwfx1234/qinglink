@@ -147,6 +147,7 @@ pub(crate) fn tick() {
             return false;
         };
         let buttons = panel.input.buttons();
+        // 摇杆已在轮询线程换算成方向键位并入 buttons，与物理方向键走同一条边沿路径。
         handle_gamepad(buttons, &mut panel.previous, &panel.input, &panel.channel);
         keyboard::poll(&panel.channel);
         CLOSE_REQUESTED.swap(false, Ordering::SeqCst)

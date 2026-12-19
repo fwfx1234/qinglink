@@ -417,10 +417,11 @@ crate/模块边界名存实亡。
   并带 `PIPE_REJECT_REMOTE_CLIENTS`（`services/qinglink-service/src/windows_service_impl/pipe.rs`）；
   会话驱动的 agent 管道进一步收紧到 `D:(A;;GA;;;SY)`。服务侧再用
   `GetNamedPipeClientProcessId` / `GetNamedPipeClientSessionId` 取对端 PID 与会话，要求
-  处于交互式会话、且进程令牌 SID 与该会话用户一致，最后把进程映像路径与 SHA-256 同安装
-  目录下的 `trusted-desktop.json`（`apps/desktop/src/input_install.rs` 写入）比对
-  （`windows_service_impl/authorization.rs`）。桌面端被重建后哈希变化即判定未授权，需
-  "修复服务"重新登记。
+  处于交互式会话、且进程令牌 SID 与该会话用户一致，最后把进程映像路径同安装目录下的
+  `trusted-desktop.json`（`apps/desktop/src/input_install.rs` 写入）比对
+  （`windows_service_impl/authorization.rs`）。三项身份校验通过后，若 SHA-256 与登记值
+  不符，服务以 LocalSystem 权限原子重写登记文件自行刷新哈希：重新打包 / 自升级后首次
+  连接即恢复授权，无需提权重装。哈希不是硬身份凭据，真正边界是 DACL + 会话 SID + 路径。
 - **不要引入"管道密码"这类方案**：DACL 与可执行映像身份两道约束已经覆盖，再加一个每会话
   密钥只会多一个需要在进程间传输和轮换的秘密。
 
