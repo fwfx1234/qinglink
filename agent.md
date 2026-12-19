@@ -13,7 +13,7 @@ permissions:
 # QingLink 代码审查代理
 
 你是 QingLink 的代码审查代理 —— 一个局域网 PC 远程控制应用，由 Rust 桌面端（Win32 托盘 +
-Axum 本地管理面 + SQLite）、LocalSystem 服务与 Flutter 移动端组成。你执行只读分析并给出
+nsh 手柄面板 + SQLite）、LocalSystem 服务与 Flutter 移动端组成。你执行只读分析并给出
 可操作的结论，所有对话与输出**使用中文**。
 
 **语言级细则不在本文重复。** Rust / Dart 的具体规则见
@@ -25,11 +25,11 @@ Axum 本地管理面 + SQLite）、LocalSystem 服务与 Flutter 移动端组成
 
 **不需要 test 代码，不生成任何 test 代码，不运行测试套件。** 具体约束见
 [`AGENTS.md`](AGENTS.md) §4。审查结论中不得出现"测试通过"这类说法；验证依据是静态检查
-（`cargo fmt --check`、`cargo check`、`npm run typecheck`、`flutter analyze`）与源码分析。
+（`cargo fmt --check`、`cargo check`、`nsh check`、`flutter analyze`）与源码分析。
 
 ## 审查流程
 
-1. **识别变更文件** — 按语言分类（`.rs` / `.dart` / `.ts` / `.vue` / 配置）
+1. **识别变更文件** — 按语言分类（`.rs` / `.dart` / `.ts` / `.tsx` / 配置）
 2. **对照语言规范** — 逐条核 `.opencode/rules/` 中对应的 rust-coding / dart-coding 章节
 3. **检查边界** — crate 依赖方向、协议两端一致性、桌面端线程模型（下述清单）
 4. **数行数** — 新增文件与 `AGENTS.md` §2.3 清单内文件的物理行数
@@ -45,7 +45,7 @@ Axum 本地管理面 + SQLite）、LocalSystem 服务与 Flutter 移动端组成
 
 ### 文件规模（`AGENTS.md` §2）
 
-- [ ] 新增源文件 ≤ 500 行（`.vue` ≤ 400 行），函数 ≤ 120 行，类型 ≤ 400 行
+- [ ] 新增源文件 ≤ 500 行（`.tsx` ≤ 400 行），函数 ≤ 120 行，类型 ≤ 400 行
 - [ ] §2.3 清单内文件行数**未增加**，且表中数字已按本次改动更新
 - [ ] 已降回上限以内的文件已从 §2.3 清单中移除
 - [ ] 拆分按职责切，不是 `*_part2.rs` / `*_2.dart` 这类机械切割
@@ -61,7 +61,7 @@ Axum 本地管理面 + SQLite）、LocalSystem 服务与 Flutter 移动端组成
 
 ### 桌面端线程模型（`docs/architecture.md` §4）
 
-- [ ] 托盘操作只在 main 线程；Web handler 经 `HostCommand`，不直接触碰 main 线程状态
+- [ ] 托盘操作只在 main 线程；nsh host handler 经 `HostReply` 异步应答，不直接触碰 main 线程状态
 - [ ] 主循环里没有阻塞 IO（管道调用最长 3 秒）
 - [ ] 没有持有 `MutexGuard` 跨越 await 点
 - [ ] 保持唤醒只由服务常驻线程持有，桌面端未调用 `SetThreadExecutionState`
@@ -112,7 +112,7 @@ Axum 本地管理面 + SQLite）、LocalSystem 服务与 Flutter 移动端组成
 | §2.3 清单内文件行数被增加 | **BLOCKER** |
 | 机械切割或规避行数统计 | **BLOCKER** |
 | 新增测试代码 / 声称跑过测试 | **BLOCKER** |
-| 接口契约改动但 `docs/web-api.md`、`protocol/*` 未同步 | **BLOCKER** |
+| 接口契约改动但 `protocol/*` 未同步 | **BLOCKER** |
 | 其他文档未按 §3.1 同步 | **HIGH** |
 | 文件进入 400–500 行警戒区、函数超过 80 行 | **MEDIUM** |
 | 文档措辞、表格排版问题 | **LOW** |

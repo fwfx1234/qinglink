@@ -13,10 +13,15 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-axum.workspace = true
 base64.workspace = true
-futures-util.workspace = true
 image.workspace = true
+# nsh：Xbox 键唤起的原生面板。AppView 作为 WS_CHILD 嵌入自建置顶窗口，
+# 面板 TSX 预先由 nsh CLI 编译成 bundle.js（见 nsh-panel/）。
+nsh-engine = "0.10.0"
+# 关掉默认 feature：其中的 shader 会拉入 wgpu，而 wgpu 的 gpu-allocator 依赖
+# windows 0.61、wgpu-hal 依赖 0.62，两个 windows-core 版本在 D3D12 处类型冲突。
+# 面板只用基础 View/Text，不需要着色器 / WebView / 编辑器等能力。
+nsh-platform-windows = { version = "0.10.0", default-features = false, features = ["js"] }
 qinglink-protocol = { path = "../../crates/qinglink-protocol" }
 qinglink-storage = { path = "../../crates/qinglink-storage" }
 qinglink-version = { path = "../../crates/qinglink-version" }
@@ -30,6 +35,7 @@ resvg.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sysinfo.workspace = true
 tiny-skia.workspace = true
 usvg.workspace = true
 

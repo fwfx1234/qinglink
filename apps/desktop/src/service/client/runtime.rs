@@ -50,7 +50,7 @@ impl ServiceRuntime {
         }
     }
 
-    /// The client handle handed to the web layer.
+    /// 交给桌面端其它线程使用的调用句柄。
     pub fn client(&self) -> ServiceClient {
         self.client.clone()
     }

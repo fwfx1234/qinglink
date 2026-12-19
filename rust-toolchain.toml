@@ -1,0 +1,6 @@
+# nsh 0.10 的 crates 要求 rustc >= 1.97。锁定到该版本，让桌面端嵌入的
+# nsh 面板与其它 crate 用同一条工具链编译；stable 全局默认版本不受影响。
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

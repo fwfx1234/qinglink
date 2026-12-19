@@ -1,0 +1,95 @@
+# QingLink 项目级运行配置（OpenIDEA）
+#
+# 本文件提交到仓库，团队共享；个人专用配置写 run.local.toml（已 gitignore）。
+# 所有命令都在仓库根目录执行（cwd 留空即项目根），因此换机器也能用。
+# 改完本文件 OpenIDEA 会自动重新加载。
+
+# --- 开发模式 --------------------------------------------------------------
+# debug 构建是 console 子系统，日志与启动面包屑直接打在 Run 工具窗口。
+[[configurations]]
+id = "user:dev-desktop"
+name = "开发 · 桌面端"
+kind = "shell"
+command = "cargo"
+args = ["run", "--bin", "QingLink"]
+env = { QINGLINK_LOG_LEVEL = "debug", QINGLINK_STARTUP_TRACE = "1" }
+
+# 独立数据目录：不污染 %LOCALAPPDATA%\QingLink 的真实配置与日志。
+[[configurations]]
+id = "user:dev-desktop-clean"
+name = "开发 · 桌面端（独立数据目录）"
+kind = "shell"
+command = "cargo"
+args = ["run", "--bin", "QingLink"]
+env = { QINGLINK_DATA_DIR = ".tmp-data", QINGLINK_LOG_LEVEL = "debug", QINGLINK_STARTUP_TRACE = "1" }
+
+# --- nsh 面板 --------------------------------------------------------------
+# 改了 TSX 或 nsh.json 的 host.call 后先跑这条，再重新编译桌面端 exe。
+# 需要 nsh CLI 0.10 在 PATH 上（见 docs/development.md §1）。
+[[configurations]]
+id = "user:nsh-panel-build"
+name = "构建 · nsh 面板（bundle + capabilities）"
+kind = "shell"
+command = "nsh"
+args = ["build", "apps/desktop/nsh-panel", "-o", "apps/desktop/nsh-panel/dist"]
+
+# --- 打包 ------------------------------------------------------------------
+# 服务是独立二进制，先 release 构建，再刷新桌面端内嵌资源。
+[[configurations]]
+id = "user:build-service-release"
+name = "打包 · 服务（release）"
+kind = "shell"
+command = "cargo"
+args = ["build", "--release", "-p", "qinglink-service", "--bin", "QingLinkService"]
+
+# 把 release 服务复制成桌面端内嵌资源（该文件不入库）。
+[[configurations]]
+id = "user:copy-service-asset"
+name = "打包 · 刷新内嵌服务资源"
+kind = "shell"
+command = "powershell"
+args = ["-NoProfile", "-Command", "Copy-Item -Force .\\target\\release\\QingLinkService.exe .\\apps\\desktop\\assets\\input\\QingLinkService.exe"]
+
+# 完整桌面端打包：按顺序构建服务 → 刷新资源 → release 构建桌面端。
+[[configurations]]
+id = "user:package-desktop"
+name = "打包 · 桌面端（release，完整流程）"
+kind = "shell"
+command = "cargo"
+args = ["build", "--release", "-p", "qinglink-desktop", "--bin", "QingLink"]
+before-launch = [
+  { kind = "run", target = "user:build-service-release" },
+  { kind = "run", target = "user:copy-service-asset" },
+]
+
+# --- 诊断 ------------------------------------------------------------------
+# --self-check 不触碰服务，可在应用运行时执行。
+[[configurations]]
+id = "user:self-check"
+name = "诊断 · 自检"
+kind = "shell"
+command = "cargo"
+args = ["run", "--bin", "QingLink", "--", "--self-check"]
+
+# --check-service 只探一次命名管道，打印服务链路状态与错误码。
+[[configurations]]
+id = "user:check-service"
+name = "诊断 · 服务管道"
+kind = "shell"
+command = "cargo"
+args = ["run", "--bin", "QingLink", "--", "--check-service"]
+
+# --- 静态校验 --------------------------------------------------------------
+[[configurations]]
+id = "user:verify-fmt"
+name = "校验 · Rust 格式"
+kind = "shell"
+command = "cargo"
+args = ["fmt", "--all", "--check"]
+
+[[configurations]]
+id = "user:verify-check"
+name = "校验 · 全工作区编译"
+kind = "shell"
+command = "cargo"
+args = ["check", "--workspace", "--all-targets"]

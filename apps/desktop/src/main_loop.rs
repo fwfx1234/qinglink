@@ -1,8 +1,8 @@
-//! 主循环：HostCommand、托盘事件、配对弹窗、状态同步与消息泵。
+//! 主循环：托盘事件、配对弹窗、状态同步与消息泵。
 //!
 //! 循环体必须留在 main 线程：托盘窗口只允许同线程创建/销毁，Windows 消息队列
 //! 属于这个线程。保持唤醒已改由服务进程统一持有，主循环只按服务快照同步托盘
-//! 勾选；其余主线程动作仍走 `HostCommand`。改动前请先读
+//! 勾选。改动前请先读
 //! `docs/architecture.md` 第 4 节。
 
 use std::sync::Arc;
@@ -12,15 +12,14 @@ use qinglink_protocol::service_ipc::DesktopCommand;
 use qinglink_windows::single_instance::SingleInstance;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::admin_ui::{open_browser, web_url};
 use crate::bootstrap::Desktop;
 use crate::exit::{self, ExitRequest};
+use crate::gamepad::GamepadWatcher;
 use crate::input_install;
 use crate::pairing::{self, PairingPrompt, PromptEvent};
 use crate::service::ServiceClient;
+use crate::state::DesktopState;
 use crate::tray::{TrayAction, TrayController, TrayEvent, TrayRetryResult, TrayStatus};
-use crate::web;
-use crate::web::state::{HostCommand, ServerEvent, SharedSettings, WebState};
 
 /// Main-loop period: drives the Windows message pump and status sync.
 const TICK: Duration = Duration::from_millis(50);
@@ -30,20 +29,19 @@ const TOOLTIP_INTERVAL: Duration = Duration::from_millis(500);
 
 /// 主循环借用的运行态。
 struct Loop<'a> {
-    host_rx: &'a mut UnboundedReceiver<HostCommand>,
     tray_rx: &'a mut UnboundedReceiver<TrayEvent>,
     tray: &'a mut Option<TrayController>,
     prompt: &'a mut Option<PairingPrompt>,
     prompt_rx: &'a mut UnboundedReceiver<PromptEvent>,
+    gamepad: &'a mut Option<GamepadWatcher>,
     instance: &'a SingleInstance,
-    settings: &'a Arc<SharedSettings>,
-    web_state: &'a Arc<WebState>,
+    state: &'a Arc<DesktopState>,
     client: &'a ServiceClient,
-    /// 是否已经打开过浏览器兜底，避免重复弹窗。
-    browser_fallback_opened: &'a mut bool,
+    /// 是否已经提示过面板兜底，避免重复唤起。
+    panel_fallback_opened: &'a mut bool,
     /// 下一次同步托盘 tooltip 的时刻。
     next_tooltip: Instant,
-    /// 主循环结束的原因；由 HostCommand 或托盘事件写入。
+    /// 主循环结束的原因；由托盘事件写入。
     exit_request: Option<ExitRequest>,
     /// 托盘「保持唤醒」当前勾选值，用于按服务快照做变化同步。
     tray_keep_awake: bool,
@@ -51,77 +49,81 @@ struct Loop<'a> {
 
 /// 跑主循环，返回退出原因。
 ///
-/// 循环只在 HostCommand 或托盘事件要求退出时结束；退出前先通知浏览器并给在途
-/// 响应留出时间，细节见 [`crate::exit`]。
+/// 循环只在托盘事件要求退出时结束；退出序列见 [`crate::exit`]。
 pub fn run(desktop: &mut Desktop) -> ExitRequest {
     let Desktop {
-        host_rx,
         tray_rx,
         tray,
         prompt,
         prompt_rx,
+        gamepad,
         instance,
-        settings,
-        web_state,
+        state,
         client,
-        browser_fallback_opened,
+        panel_fallback_opened,
         ..
     } = desktop;
     let mut state = Loop {
-        host_rx,
         tray_rx,
         tray,
         prompt,
         prompt_rx,
+        gamepad,
         instance,
-        settings,
-        web_state,
+        state,
         client,
-        browser_fallback_opened,
+        panel_fallback_opened,
         next_tooltip: Instant::now(),
         exit_request: None,
         tray_keep_awake: false,
     };
 
     loop {
-        state.drain_host_commands();
         state.drain_tray_events();
         state.drain_prompt_events();
+        state.drain_gamepad_events();
+
+        // 两扇 nsh 窗口共用一个消息泵：先派发本拍到达的窗口消息（关闭/缩放/托盘点击），
+        // 再驱动面板输入与窗口关闭，因此手柄面板与管理窗口可以同时存在。
+        pump_messages();
+        crate::nsh_panel::tick();
+        crate::nsh_admin::tick();
+        if crate::nsh_admin::take_exit_requested() {
+            tracing::info!("管理窗口请求退出桌面端");
+            state.exit_request = Some(ExitRequest::Quit);
+        }
 
         if let Some(request) = state.exit_request {
-            exit::prepare(request, state.web_state);
+            exit::prepare(request);
             return request;
         }
 
         state.sync_tray_status();
         state.sync_pairing_prompt();
         state.surface_activation();
-        pump_messages();
-        std::thread::sleep(TICK);
+        // 有 nsh 窗口打开时提高消息泵频率，保证手柄/键盘/鼠标与窗口缩放跟手。
+        let tick = if crate::nsh_panel::is_open() || crate::nsh_admin::is_open() {
+            Duration::from_millis(8)
+        } else {
+            TICK
+        };
+        std::thread::sleep(tick);
     }
 }
 
 impl Loop<'_> {
-    /// Host commands arrive from HTTP handlers that need the main thread.
-    fn drain_host_commands(&mut self) {
-        while let Ok(command) = self.host_rx.try_recv() {
-            match command {
-                HostCommand::OpenUi { reply } => {
-                    let result = open_browser().map(|()| serde_json::json!({ "url": web_url() }));
-                    let _ = reply.send(result.map_err(|error| {
-                        web::error::ApiError::internal(format!("无法打开管理界面：{error}"))
-                    }));
-                }
-                HostCommand::Restart { reply } => {
-                    let _ = reply.send(Ok(serde_json::json!({ "accepted": true })));
-                    self.exit_request = Some(ExitRequest::Restart);
-                }
-                HostCommand::Exit { reply } => {
-                    let _ = reply.send(Ok(serde_json::json!({ "accepted": true })));
-                    self.exit_request = Some(ExitRequest::Quit);
-                }
-            }
+    /// 唤起 nsh 面板。手柄句柄与客户端都在主循环里，模态面板必须在 main 线程打开。
+    fn open_panel(&mut self) -> Result<(), String> {
+        let Some(watcher) = self.gamepad.as_mut() else {
+            return Err("手柄支持不可用".into());
+        };
+        let input = watcher.input();
+        let client = self.client.clone();
+        crate::nsh_panel::show(input, client, Arc::clone(&self.state));
+        if let Some(watcher) = self.gamepad.as_mut() {
+            watcher.clear_pending();
         }
+        Ok(())
     }
 
     /// Tray actions and shell lifecycle events.
@@ -135,13 +137,12 @@ impl Loop<'_> {
         }
     }
 
-    /// 重试注册；预算耗尽或仍被永久拒绝时改用浏览器兜底。
+    /// 重试注册；预算耗尽或仍被永久拒绝时改用 nsh 面板兜底。
     fn retry_registration(&mut self) {
         let Some(controller) = self.tray.as_mut() else {
             return;
         };
         let result = controller.retry_registration(false);
-        self.web_state.set_tray_report(controller.registration());
         // `Blocked` is reached when a shell that refused the icon
         // for an integrity mismatch is restarted and still does
         // not sit at our level; the fallback applies just as it
@@ -149,12 +150,12 @@ impl Loop<'_> {
         if matches!(
             result,
             TrayRetryResult::Blocked | TrayRetryResult::Exhausted
-        ) && !*self.browser_fallback_opened
+        ) && !*self.panel_fallback_opened
         {
-            *self.browser_fallback_opened = true;
-            tracing::error!(?result, "托盘仍不可用（重试已停止），改为自动打开浏览器");
-            if let Err(error) = open_browser() {
-                tracing::error!(%error, "托盘不可用且浏览器兜底失败，请手动访问管理界面");
+            *self.panel_fallback_opened = true;
+            tracing::error!(?result, "托盘仍不可用（重试已停止），改为唤起 nsh 面板");
+            if let Err(error) = self.open_panel() {
+                tracing::error!(%error, "托盘不可用且面板唤起失败");
             }
         }
     }
@@ -165,7 +166,6 @@ impl Loop<'_> {
             return;
         };
         let result = controller.retry_registration(true);
-        self.web_state.set_tray_report(controller.registration());
         tracing::info!(?result, "检测到通知区域重建，重新注册托盘图标");
     }
 
@@ -198,6 +198,27 @@ impl Loop<'_> {
         }
     }
 
+    /// 手柄 Xbox 键：唤起原生面板（睡眠 / 启动 / 关闭游戏）。
+    ///
+    /// 面板是模态的，自带消息循环并在其中读手柄；返回前这条线程的主循环暂停，
+    /// 托盘与配对事件不处理，属于用户正在操作的正常停顿。面板内部的服务调用与
+    /// 进程结束都由 nsh_panel 的桥接层放到后台线程，不在 main 线程做阻塞 IO。
+    fn drain_gamepad_events(&mut self) {
+        let Some(watcher) = self.gamepad.as_mut() else {
+            return;
+        };
+        if watcher.drain() && !crate::nsh_panel::is_open() {
+            tracing::info!("手柄 Xbox 键按下，唤起手柄面板");
+            // 先取出 Copy 句柄再调用，避免对 self.gamepad 的双重借用。
+            let input = watcher.input();
+            let client = self.client.clone();
+            crate::nsh_panel::show(input, client, Arc::clone(&self.state));
+            // 唤起那一下 Xbox 键的上升沿已经消费；锁存到物理松开，避免主循环下一拍
+            // 又把它当成第二次按下（关闭面板）。
+            watcher.clear_pending();
+        }
+    }
+
     /// 把取消请求交给服务；答复由同一个事件通道送回主循环。
     ///
     /// 不能在主循环里等：Windows 消息泵就在这条线程上，一次网络往返会把托盘和弹窗
@@ -223,20 +244,14 @@ impl Loop<'_> {
                     prompt.cancel_succeeded(request_id);
                 }
                 tracing::info!(request_id, "已取消配对请求");
-                self.web_state.publish(ServerEvent::Toast {
-                    level: "info",
-                    message: "已取消配对请求".into(),
-                });
+                tracing::info!("已取消配对请求");
             }
             Err(message) => {
                 if let Some(prompt) = self.prompt.as_mut() {
                     prompt.cancel_failed();
                 }
                 tracing::warn!(request_id, %message, "取消配对请求失败");
-                self.web_state.publish(ServerEvent::Toast {
-                    level: "error",
-                    message: format!("取消配对失败：{message}"),
-                });
+                tracing::error!(%message, "取消配对失败");
             }
         }
     }
@@ -245,22 +260,24 @@ impl Loop<'_> {
     fn run_tray_action(&mut self, action: TrayAction) {
         match action {
             TrayAction::OpenUi => {
-                if let Err(error) = open_browser() {
-                    self.web_state.publish(ServerEvent::Toast {
-                        level: "error",
-                        message: format!("无法打开管理界面：{error}"),
-                    });
+                if let Err(error) = self.open_panel() {
+                    tracing::error!(%error, "无法打开面板");
                 }
             }
-            TrayAction::RestartService => restart_service(self.web_state),
+            TrayAction::OpenAdmin => {
+                // 管理窗口非模态：创建后立即返回，主循环继续泵消息与手柄，因此手柄面板
+                // 可以同时打开；两扇窗口的关闭请求统一在主循环下一拍处理。
+                crate::nsh_admin::show(self.client.clone(), Arc::clone(self.state));
+            }
+            TrayAction::RestartService => restart_service(self.state),
             TrayAction::ToggleKeepAwake => {
-                let enabled = !self.settings.keep_awake();
+                let enabled = !self.state.settings.keep_awake();
                 // 开关由服务进程统一持有。管道调用可能要等服务应答，放到后台线程，
                 // 不阻塞 main 线程的消息泵；成功后用回包刷新本地镜像，下一次服务
                 // 快照还会再校准（手机端看到的也是这一份状态）。
                 let client = self.client.clone();
-                let settings = Arc::clone(self.settings);
-                let web_state = Arc::clone(self.web_state);
+                let settings = Arc::clone(&self.state.settings);
+                let _state = Arc::clone(self.state);
                 std::thread::spawn(move || {
                     match client.call_blocking(
                         DesktopCommand::SetKeepAwake { enabled },
@@ -269,14 +286,10 @@ impl Loop<'_> {
                         Ok(value) => {
                             let applied = value.as_bool().unwrap_or(enabled);
                             settings.set_keep_awake(applied);
-                            web_state.publish(ServerEvent::Settings(Box::new(settings.view())));
                             tracing::info!(applied, "托盘切换保持唤醒");
                         }
                         Err(error) => {
-                            web_state.publish(ServerEvent::Toast {
-                                level: "error",
-                                message: format!("设置保持唤醒失败：{error}"),
-                            });
+                            tracing::error!(%error, "设置保持唤醒失败");
                             tracing::error!(%error, "设置保持唤醒失败");
                         }
                     }
@@ -298,7 +311,7 @@ impl Loop<'_> {
                     service_running: status.connected && status.network_ready,
                     service_error: status.last_error,
                 });
-                let keep_awake = self.settings.keep_awake();
+                let keep_awake = self.state.settings.keep_awake();
                 if keep_awake != self.tray_keep_awake {
                     tray.set_keep_awake(keep_awake);
                     self.tray_keep_awake = keep_awake;
@@ -309,56 +322,41 @@ impl Loop<'_> {
     }
 
     /// Another launch asked us to surface the interface.
-    fn surface_activation(&self) {
+    fn surface_activation(&mut self) {
         if self.instance.take_activation() {
-            tracing::info!("其他实例请求激活，打开浏览器");
-            if let Err(error) = open_browser() {
-                self.web_state.publish(ServerEvent::Toast {
-                    level: "error",
-                    message: format!("无法打开管理界面：{error}"),
-                });
+            tracing::info!("其他实例请求激活，唤起 nsh 面板");
+            if let Err(error) = self.open_panel() {
+                tracing::error!(%error, "无法打开面板");
             }
         }
     }
 }
 
-/// Restart the Windows service from the tray.
-///
-/// Elevation is required, so the request is handed to the secure-input
-/// subsystem, which owns the UAC helper and the install-state reporting. The
-/// result reaches the interface through install-state events.
-fn restart_service(web_state: &Arc<WebState>) {
+/// 从托盘重启 Windows 服务。提权动作由安全输入子系统完成。
+fn restart_service(state: &Arc<DesktopState>) {
     tracing::info!("托盘请求重启服务");
-    let shared = Arc::clone(&web_state.install_state);
+    let shared = Arc::clone(&state.install_state);
     {
-        let Ok(mut state) = shared.lock() else {
+        let Ok(mut install) = shared.lock() else {
             return;
         };
-        if state.busy {
+        if install.busy {
             tracing::info!("已有服务操作在执行，忽略重复请求");
             return;
         }
-        state.busy = true;
-        state.result_message = Some("正在重启服务…".into());
+        install.busy = true;
+        install.result_message = Some("正在重启服务…".into());
     }
-    web_state.publish_install_state();
-
-    let web_state = Arc::clone(web_state);
-    let shared = Arc::clone(&web_state.install_state);
     std::thread::spawn(move || {
         let result = input_install::restart_service_elevated();
         input_install::refresh(&shared);
-        if let Ok(mut state) = shared.lock() {
-            state.busy = false;
-            state.result_message = Some(match result {
+        if let Ok(mut install) = shared.lock() {
+            install.busy = false;
+            install.result_message = Some(match result {
                 Ok(message) => message,
                 Err(error) => format!("重启服务失败：{error:#}"),
             });
         }
-        let view = web_state.install_view();
-        let _ = web_state
-            .events
-            .send(ServerEvent::InstallState(Box::new(view)));
     });
 }
 

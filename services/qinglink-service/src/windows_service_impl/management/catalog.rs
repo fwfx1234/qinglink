@@ -4,7 +4,7 @@
 //! `icons`。
 
 use crate::windows_service_impl::management::lookup::{
-    catalog_row, find_entry, matches_query, normalize_query,
+    catalog_row, find_entry, normalize_query, summary_row,
 };
 use crate::windows_service_impl::management::page::{
     bounded_page, bounded_page_with_total, check_page,
@@ -12,8 +12,7 @@ use crate::windows_service_impl::management::page::{
 use crate::windows_service_impl::management::record::{CommandError, CommandResult, value};
 use qinglink_protocol::service_ipc::{CatalogApp, CatalogEntry, CatalogKindStats, CatalogStats};
 use qinglink_server::AppState;
-use qinglink_server::service::app_db::DbAppEntry;
-use qinglink_server::service::app_scanner::AppScanner;
+use qinglink_server::service::app_db::{AppListQuery, CatalogKindCounts};
 
 /// The list filter carried by `DesktopCommand::ListApps`.
 pub(super) struct ListFilter {
@@ -29,10 +28,7 @@ pub(super) struct ListFilter {
 pub(super) fn get_catalog(state: &AppState, offset: usize, limit: usize) -> CommandResult {
     check_page(offset, limit)?;
     let apps = state
-        .app_db
-        .lock()
-        .map_err(|_| CommandError::internal("catalog unavailable"))?
-        .get_visible_apps()
+        .visible_catalog_summaries()
         .map_err(CommandError::internal)?;
     let more = offset.saturating_add(limit) < apps.len();
     let items = apps
@@ -49,6 +45,9 @@ pub(super) fn get_catalog(state: &AppState, offset: usize, limit: usize) -> Comm
 }
 
 /// The admin listing, which keeps hidden rows so the UI can unhide them.
+///
+/// 过滤、排序、计数与分页都在 SQL 内完成，且列表不读取 `icon_base64` 载荷：原先
+/// 把整表（含图标）读进内存再按条件筛选，刷新列表随条目数线性变慢。
 pub(super) fn list_apps(state: &AppState, filter: ListFilter) -> CommandResult {
     let ListFilter {
         kind,
@@ -60,22 +59,18 @@ pub(super) fn list_apps(state: &AppState, filter: ListFilter) -> CommandResult {
     } = filter;
     check_page(offset, limit)?;
     let kind = qinglink_server::server::normalize_catalog_kind(&kind);
-    let query = normalize_query(query);
-    let entries = state.admin_catalog().map_err(CommandError::internal)?;
-    let matching: Vec<DbAppEntry> = entries
-        .into_iter()
-        .filter(|entry| AppScanner::catalog_kind(&entry.category) == kind)
-        .filter(|entry| include_hidden || !entry.is_hidden)
-        .filter(|entry| !favorite_only || entry.is_favorite)
-        .filter(|entry| matches_query(entry, query.as_deref()))
-        .collect();
-    let total = matching.len();
-    let items: Vec<CatalogApp> = matching
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .map(catalog_row)
-        .collect();
+    let query = AppListQuery {
+        kind: kind.to_string(),
+        offset,
+        limit,
+        query: normalize_query(query),
+        include_hidden,
+        favorite_only,
+    };
+    let (entries, total) = state
+        .query_catalog_apps(&query)
+        .map_err(CommandError::internal)?;
+    let items: Vec<CatalogApp> = entries.into_iter().map(summary_row).collect();
     let more = offset.saturating_add(items.len()) < total;
     bounded_page_with_total(items, offset, more, Some(total), Some(kind))
 }
@@ -88,33 +83,20 @@ pub(super) fn get_app(state: &AppState, id: &str) -> CommandResult {
 
 /// Per-kind counters shown on the admin dashboard.
 pub(super) fn get_catalog_stats(state: &AppState) -> CommandResult {
-    let entries = state.admin_catalog().map_err(CommandError::internal)?;
+    let counts = state.catalog_counts().map_err(CommandError::internal)?;
     value(CatalogStats {
-        app: kind_stats(&entries, "app"),
-        game: kind_stats(&entries, "game"),
+        app: kind_stats(counts.app),
+        game: kind_stats(counts.game),
     })
 }
 
-/// Counters for one catalog kind.
-fn kind_stats(entries: &[DbAppEntry], kind: &str) -> CatalogKindStats {
-    let mut stats = CatalogKindStats::default();
-    for entry in entries {
-        if AppScanner::catalog_kind(&entry.category) != kind {
-            continue;
-        }
-        stats.total += 1;
-        if entry.is_hidden {
-            stats.hidden += 1;
-        }
-        if entry.is_user_added {
-            stats.user_added += 1;
-        }
-        if entry.name != entry.original_name {
-            stats.renamed += 1;
-        }
-        if entry.is_favorite {
-            stats.favorite += 1;
-        }
+/// 把 SQL 聚合结果映射为协议里的计数结构。
+fn kind_stats(counts: CatalogKindCounts) -> CatalogKindStats {
+    CatalogKindStats {
+        total: counts.total,
+        hidden: counts.hidden,
+        user_added: counts.user_added,
+        renamed: counts.renamed,
+        favorite: counts.favorite,
     }
-    stats
 }

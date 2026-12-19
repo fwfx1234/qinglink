@@ -68,9 +68,12 @@ pub(super) fn refresh_snapshot(
         state.snapshot = snapshot;
         state.snapshot_at = Some(Instant::now());
         state.connected = true;
-        state.link_state = ServiceLinkState::Connected;
-        state.service_version = Some(SERVICE_IPC_VERSION);
-        state.last_error = None;
+        // 版本不同只是兼容模式提示，不再把链路判成断开；`note_service_version`
+        // 已记录服务在应答信封里声明的真实版本。
+        state.link_state = match state.service_version {
+            Some(version) if version != SERVICE_IPC_VERSION => ServiceLinkState::ProtocolMismatch,
+            _ => ServiceLinkState::Connected,
+        };
     }
     *next_snapshot = Instant::now() + SNAPSHOT_INTERVAL;
 
@@ -133,7 +136,7 @@ pub(super) fn mark_disconnected(inner: &Arc<Inner>, error: &ServiceError) {
         .map(|state| state.connected)
         .unwrap_or(false);
     let link_state = match error {
-        ServiceError::Unsupported(_) => ServiceLinkState::ProtocolMismatch,
+        ServiceError::Unsupported(_) => ServiceLinkState::Unreachable,
         ServiceError::Unauthorized(_) => ServiceLinkState::Unauthorized,
         ServiceError::Unavailable(_) => ServiceLinkState::Unreachable,
         ServiceError::Timeout | ServiceError::Rejected { .. } | ServiceError::Internal(_) => {

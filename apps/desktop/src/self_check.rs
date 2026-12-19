@@ -5,16 +5,16 @@
 //! 拒绝。猜测代价太高，因此这条命令把图标渲染成 PNG、报告其像素统计、尝试一次
 //! 真实注册，然后把全部结果以 JSON 打印。
 //!
-//! 它不碰服务，也不启动 Web 服务器，所以在应用已经运行时也可以安全执行。
+//! 它只做一次短促的托盘注册探测，不启动服务租约与手柄面板，因此可在应用运行时安全执行。
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use qinglink_protocol::service_ipc::SERVICE_IPC_VERSION;
 use qinglink_storage::AppPaths;
 use serde_json::{Value, json};
 
 use crate::tray::{TrayController, icon};
-use crate::web::assets;
 
 /// Run the diagnostic and print a JSON report.
 pub fn run(paths: &AppPaths) -> Result<()> {
@@ -34,11 +34,11 @@ pub fn run(paths: &AppPaths) -> Result<()> {
         json!(is_writable(&log_directory)),
     );
     report.insert(
-        "web_interface".into(),
+        "panel".into(),
         json!({
-            "assets_embedded": assets::ASSET_COUNT,
-            "index_bytes": assets::INDEX_HTML.len(),
-            "placeholder": assets::is_placeholder(),
+            "mode": "nsh",
+            "bundle_embedded": true,
+            "capabilities_embedded": true,
         }),
     );
     report.insert("tray_icon".into(), icon_report(&log_directory)?);
@@ -63,12 +63,29 @@ pub fn run_service_probe() -> Result<()> {
     let probe = crate::service_lifecycle::probe_management_pipe();
 
     let report = match &probe {
-        Ok(response) => json!({
-            "ok": response.ok,
-            "code": response.code,
-            "message": response.message,
-            "outcome": format!("管理通道可用：{}", response.message),
-        }),
+        Ok(response) => {
+            let mismatch = response.version != SERVICE_IPC_VERSION;
+            let message = if mismatch {
+                format!(
+                    "服务协议版本 {} 与桌面端 {} 不同，已按兼容模式连接；建议更新两端",
+                    response.version, SERVICE_IPC_VERSION
+                )
+            } else {
+                response.message.clone()
+            };
+            json!({
+                "ok": response.ok,
+                "code": if mismatch { "VERSION_MISMATCH" } else { response.code.as_str() },
+                "message": message,
+                "outcome": format!(
+                    "{}：{}",
+                    if mismatch { "兼容模式可用" } else { "管理通道可用" },
+                    message
+                ),
+                "service_version": response.version,
+                "desktop_version": SERVICE_IPC_VERSION,
+            })
+        }
         Err(error) => {
             let chain = format!("{error:#}");
             let blocked = crate::service_lifecycle::is_environment_restriction(&chain);

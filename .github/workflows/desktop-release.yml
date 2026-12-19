@@ -2,7 +2,7 @@
 #
 # 触发：推送 `desktop-v<版本>` 标签，例如 `desktop-v0.1.0+29`。
 # tag 是版本号的唯一真相源：CI 从 tag 解析构建号，经 QINGLINK_CI_BUILD_NUMBER
-# 注入构建，确保产物版本（文件属性、/health、诊断页）与 tag 严格一致。
+# 注入构建，确保产物版本（文件属性与内嵌版本资源）与 tag 严格一致。
 #
 # 产物：一个 GitHub Release，含两个 asset：
 #   QingLink.exe（桌面端本体，内含自更新执行器）
@@ -54,20 +54,26 @@ jobs:
       - name: 安装 Rust 工具链
         uses: dtolnay/rust-toolchain@stable
 
-      - name: 安装 Node.js
-        uses: actions/setup-node@v4
+      - name: 安装 nsh 0.10 CLI
+        uses: native-shell/setup-nsh@v1
         with:
-          node-version: '20'
+          version: 0.10.0
 
-      - name: 缓存 Cargo 与 npm
+      - name: 缓存 Cargo
         uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
-            apps/desktop/web-ui/node_modules
-          key: desktop-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'apps/desktop/web-ui/package-lock.json') }}
+          key: desktop-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: 校验 nsh 面板源码与内嵌产物一致
+        shell: pwsh
+        run: |
+          nsh check apps/desktop/nsh-panel
+          nsh build apps/desktop/nsh-panel -o apps/desktop/nsh-panel/dist
+          git diff --exit-code -- apps/desktop/nsh-panel/dist
 
       - name: 构建安全输入服务
         shell: pwsh
@@ -81,7 +87,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path apps\desktop\assets\input | Out-Null
           Copy-Item target\release\QingLinkService.exe apps\desktop\assets\input\QingLinkService.exe -Force
 
-      - name: 构建桌面端（含 Web 界面）
+      - name: 构建桌面端（内嵌 nsh 面板）
         shell: pwsh
         env:
           QINGLINK_CI_BUILD_NUMBER: ${{ steps.version.outputs.build }}
@@ -117,8 +123,8 @@ jobs:
             - `QingLink.exe`：桌面端本体，自更新执行器已内置其中。
             - `SHA256SUMS`：统一校验清单（GNU sha256sum 行格式）。
 
-            更新流程：应用内「更新」页检查 → 后台下载 → 手动安装。自更新由新 exe 副本
-            以 `--self-update` 启动完成，不再单独发布更新器 exe。
+            更新流程：手动下载并替换 QingLink.exe。服务身份重登记由新 exe 副本的
+            `--self-update` 执行器完成，不再单独发布更新器 exe。
             注：旧版本客户端无法从本 release 自动更新，请手动下载安装。
           files: release-assets/*
           fail_on_unmatched_files: true

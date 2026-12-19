@@ -82,11 +82,9 @@ fn handle_add_app(
     // 落库之前：`add_app` 用的是 `INSERT OR REPLACE`，真的命中已存在的主键时
     // 会删行重插，把用户的收藏 / 置顶 / 隐藏 / 自定义名静默清空。
     let id = app_catalog::app_id_for_path(&exe_path);
-    match state.admin_catalog() {
-        Ok(entries) if entries.iter().any(|entry| entry.id == id) => {
-            return catalog_error(CatalogError::conflict("该可执行文件已在目录中"));
-        }
-        Ok(_) => {}
+    match state.catalog_entry_exists(&id) {
+        Ok(true) => return catalog_error(CatalogError::conflict("该可执行文件已在目录中")),
+        Ok(false) => {}
         Err(error) => return catalog_error(CatalogError::internal(error)),
     }
     // Resolve the icon through every available source (shortcut icon,

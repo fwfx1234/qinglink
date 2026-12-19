@@ -23,7 +23,7 @@ pub enum ServiceLinkState {
     Connecting,
     /// A snapshot was received recently enough to trust.
     Connected,
-    /// The pipe answered, but with a protocol version this desktop cannot use.
+    /// 管道可用，但服务协议版本与桌面端不同；已进入兼容模式。
     ProtocolMismatch,
     /// The service refused this desktop executable's identity.
     Unauthorized,
@@ -88,9 +88,8 @@ impl ServiceState {
         let Some(capabilities) = &self.capabilities else {
             return false;
         };
-        if !capabilities.management {
-            return false;
-        }
+        // `management` 只表示服务声明了管理面；版本不同时我们会按兼容模式尝试命令，
+        // 具体不支持的操作由服务端返回 UNKNOWN_COMMAND，不在这里一刀切。
         match command {
             DesktopCommand::Capabilities | DesktopCommand::GetSnapshot { .. } => true,
             DesktopCommand::SetPaused { .. } => capabilities.pause,
@@ -133,6 +132,9 @@ impl ServiceState {
                 .last_error
                 .clone()
                 .or_else(|| self.snapshot.last_error.clone()),
+            version_mismatch: self
+                .service_version
+                .is_some_and(|version| version != SERVICE_IPC_VERSION),
             capabilities: self.capabilities.clone(),
         }
     }
@@ -159,6 +161,8 @@ pub struct ServiceStatus {
     pub network_ready: bool,
     pub address: Option<String>,
     pub last_error: Option<String>,
+    /// 协议版本不同但仍可兼容使用；UI 用它显示"建议更新"而不是"不可用"。
+    pub version_mismatch: bool,
     pub capabilities: Option<Capabilities>,
 }
 

@@ -36,28 +36,7 @@ impl AppDatabase {
         };
         let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
 
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(DbAppEntry {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    original_name: row.get(2)?,
-                    exe_path: row.get(3)?,
-                    icon_base64: row.get(4)?,
-                    category: row.get(5)?,
-                    source: row.get(6)?,
-                    is_hidden: row.get::<_, i64>(7)? != 0,
-                    is_user_added: row.get::<_, i64>(8)? != 0,
-                    args: decode_args(&row.get::<_, String>(9).unwrap_or_default()),
-                    icon_path: row.get(10)?,
-                    icon_source: row.get(11)?,
-                    icon_updated_at: row.get(12)?,
-                    is_favorite: row.get::<_, i64>(13)? != 0,
-                    is_pinned: row.get::<_, i64>(14)? != 0,
-                    launch_mode: read_launch_mode(row, 15)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], map_entry).map_err(|e| e.to_string())?;
 
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
@@ -94,9 +73,25 @@ impl AppDatabase {
     }
 
     /// Load one game record for launch coordination.
+    ///
+    /// 按主键单行读取，不再先取整张表再线性查找（目录条目多时那次全表读取包含
+    /// 所有图标载荷）。
     pub fn get_app(&self, id: &str) -> Result<Option<DbAppEntry>, String> {
-        self.get_apps(false)
-            .map(|entries| entries.into_iter().find(|entry| entry.id == id))
+        let conn = self
+            .database
+            .connection(&self.db_key)
+            .map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, COALESCE(NULLIF(display_name, ''), name), original_name, exe_path, icon_base64, category, source, is_hidden, is_user_added, args, icon_path, icon_source, icon_updated_at, is_favorite, is_pinned, launch_width, launch_height, launch_refresh_millihz
+                 FROM scanner_apps WHERE id = ?1 AND is_deleted = 0 LIMIT 1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt.query_map([id], map_entry).map_err(|e| e.to_string())?;
+        match rows.next() {
+            Some(row) => row.map(Some).map_err(|e| e.to_string()),
+            None => Ok(None),
+        }
     }
 
     /// 新增或覆盖一个条目；`is_user_added` 标记它是否为手动添加。
@@ -291,7 +286,34 @@ impl AppDatabase {
     }
 }
 
-fn read_launch_mode(
+/// 把 `get_all_apps` / `find_app` 共用的整行列映射成 [`DbAppEntry`]。
+///
+/// 列顺序固定为：id, name, original_name, exe_path, icon_base64, category,
+/// source, is_hidden, is_user_added, args, icon_path, icon_source,
+/// icon_updated_at, is_favorite, is_pinned, launch_width/height/refresh_millihz。
+pub(super) fn map_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbAppEntry> {
+    Ok(DbAppEntry {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        original_name: row.get(2)?,
+        exe_path: row.get(3)?,
+        icon_base64: row.get(4)?,
+        category: row.get(5)?,
+        source: row.get(6)?,
+        is_hidden: row.get::<_, i64>(7)? != 0,
+        is_user_added: row.get::<_, i64>(8)? != 0,
+        args: decode_args(&row.get::<_, String>(9).unwrap_or_default()),
+        icon_path: row.get(10)?,
+        icon_source: row.get(11)?,
+        icon_updated_at: row.get(12)?,
+        is_favorite: row.get::<_, i64>(13)? != 0,
+        is_pinned: row.get::<_, i64>(14)? != 0,
+        launch_mode: read_launch_mode(row, 15)?,
+    })
+}
+
+/// 读取一行里的启动显示模式三列（宽、高、刷新率 mHz）。
+pub(super) fn read_launch_mode(
     row: &rusqlite::Row<'_>,
     first_column: usize,
 ) -> rusqlite::Result<Option<crate::service::app_scanner::LaunchDisplayMode>> {

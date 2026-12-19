@@ -26,8 +26,8 @@ pub enum DesktopCommand {
     },
     /// 开启或关闭保持唤醒（阻止系统自动休眠与显示器熄屏）。
     ///
-    /// 开关由服务进程统一持有：桌面端托盘、管理界面设置页与移动端控制中心
-    /// 都读写这一份状态，避免两个进程各持一个 `SetThreadExecutionState` 请求。
+    /// 开关由服务进程统一持有：桌面端托盘与移动端控制中心都读写这一份状态，
+    /// 避免两个进程各持一个 `SetThreadExecutionState` 请求。
     SetKeepAwake {
         /// 是否开启。
         enabled: bool,

@@ -1,7 +1,7 @@
 //! 配对提示窗口本体：建窗、设文本、显示/隐藏，以及窗口过程。
 //!
-//! 与托盘窗口不同，这个窗口是**可见**的：它存在的意义就是让没开浏览器的用户也能拿到
-//! 配对码。窗口由系统绘制（STATIC / BUTTON 子控件 + `WM_CTLCOLORSTATIC` 上色），
+//! 与托盘窗口不同，这个窗口是**可见**的：它存在的意义就是让没打开手柄面板的用户也能
+//! 拿到配对码。窗口由系统绘制（STATIC / BUTTON 子控件 + `WM_CTLCOLORSTATIC` 上色），
 //! 自绘 `WM_PAINT` 会把高 DPI、主题与字体适配变成另一摊需要长期维护的东西。
 //!
 //! 本模块只做"窗口机制"：什么时候显示、什么时候关闭全部由 [`super::PairingPrompt`]
@@ -89,7 +89,7 @@ impl PromptWindow {
     ///
     /// # Errors
     /// 窗口类注册、字体创建或窗口/子控件创建失败时返回错误。调用方应当降级为
-    /// "只在管理界面显示配对码"，而不是让进程启动失败。
+    /// "桌面端无法显示配对码"，而不是让进程启动失败。
     pub(super) fn create(events: UnboundedSender<PromptEvent>) -> Result<Self> {
         // SAFETY: 无需释放的模块句柄；`WNDCLASSW` 与 `CreateWindowExW` 都只读取它。
         let instance =

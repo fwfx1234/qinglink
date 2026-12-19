@@ -28,7 +28,7 @@
 | 对象 | 建议值 | 硬上限 | 处理 |
 | --- | --- | --- | --- |
 | 源码单文件（`.rs` / `.dart` / `.ts`） | ≤ 400 行 | **500 行** | 超过硬上限必须拆分 |
-| 单文件 Vue 组件（`.vue`） | ≤ 300 行 | **400 行** | 逻辑抽到 composable / store |
+| 单文件 TSX/JSX 组件（`.tsx`） | ≤ 300 行 | **400 行** | 逻辑抽到 `src/` 模块 |
 | 单个函数 / 方法 | ≤ 80 行 | **120 行** | 提取子函数，禁止用折叠注释掩盖 |
 | 单个 struct / class / Widget 类 | ≤ 300 行 | 400 行 | 按职责拆分类型 |
 | 文档单篇（`docs/*.md`、`.opencode/rules/*.md`） | ≤ 800 行 | 1200 行 | 按主题拆分成多篇并更新 `README.md` 的「文档」表 |
@@ -38,11 +38,6 @@
 - 上限值就是上表。本仓库**没有行数校验脚本**，构建与校验一律用语言原生命令（见 §7）；
   改上限必须同时改上表、两份编码规范的 §11 与 [`agent.md`](agent.md) 的审查清单。
 - 测试目录（`tests/`、`test/`、`*_test.*`）与生成目录不纳入统计（本仓库不新增测试代码，见 §4）。
-- 现有 `docs/web-api.md`（1195 行）超出建议值、未超硬上限。**按主题拆分已被评估并推迟**：
-  该文档的 `§4.x` 编号被前端 `apps/desktop/web-ui/src/api/*.ts` 的注释与文档内部大量互引依赖，
-  拆分需同时重编所有引用；要做就单独一个改动完成编号迁移，不要顺手拆。行数只能靠
-  "删掉与 `protocol/v2.md` 重复的整节"来降，不要再往里加内容。
-
 ### 2.2 拆分要求
 
 拆分必须按**职责**切，而不是按行数机械切：
@@ -92,11 +87,11 @@
    # 单个文件的行数
    (Get-Content <file>).Count
 
-   # 全仓库超限文件（.vue 用 400，其余用 500）
-   Get-ChildItem -Recurse -Include *.rs,*.dart,*.ts,*.vue |
+   # 全仓库超限文件（.tsx 用 400，其余用 500）
+   Get-ChildItem -Recurse -Include *.rs,*.dart,*.ts,*.tsx |
      Where-Object { $_.FullName -notmatch 'node_modules|[\\/]target[\\/]|[\\/]build[\\/]|[\\/]dist[\\/]|[\\/]tests?[\\/]|[._](test|spec)\.[a-z]+$|ephemeral_deliverables|\.plugin_symlinks' } |
      ForEach-Object {
-       $limit = if ($_.Extension -eq '.vue') { 400 } else { 500 }
+       $limit = if ($_.Extension -eq '.tsx') { 400 } else { 500 }
        $lines = (Get-Content $_).Count
        if ($lines -gt $limit) { [pscustomobject]@{ Lines = $lines; Limit = $limit; Path = $_.FullName } }
      } | Sort-Object Lines -Descending
@@ -117,10 +112,10 @@
 | --- | --- |
 | `crates/qinglink-protocol/**`、`protocol/**` | [`protocol/v2.md`](protocol/v2.md)、[`protocol/requests.md`](protocol/requests.md)、[`protocol/README.md`](protocol/README.md)、`protocol/qinglink-v2.schema.json`、`protocol/qinglink-v2-ws.schema.json`、`protocol/fixtures/*` |
 | `crates/qinglink-server/src/server/**`（局域网 `/api/v2/*`） | [`protocol/v2.md`](protocol/v2.md)；**新增 / 删除 / 改名字段或错误码**时，同批更新 [`protocol/requests.md`](protocol/requests.md) 的对应行 |
-| 桌面管理接口（`services/qinglink-service` 管理面、`apps/desktop/src/web/**`） | [`docs/web-api.md`](docs/web-api.md)、`apps/desktop/web-ui/src/api/contracts/*.ts` |
+| nsh 两扇窗口（`apps/desktop/nsh-panel/**`、`apps/desktop/src/nsh_panel.rs`、`nsh_panel/**`、`nsh_admin.rs`，含快捷面板与管理窗口） | [`docs/architecture.md`](docs/architecture.md) §8、`apps/desktop/nsh-panel/nsh.json` 与 `dist/capabilities.json` |
 | crate 划分、依赖方向、模块职责、线程模型 | [`docs/architecture.md`](docs/architecture.md)、[`.opencode/rules/architecture.md`](.opencode/rules/architecture.md)、[`README.md`](README.md) 结构段 |
 | 构建方式、运行参数、端口、数据目录、排障 | [`docs/development.md`](docs/development.md)、[`README.md`](README.md) |
-| `apps/desktop/build.rs` 的前端 / 资源嵌入逻辑 | [`docs/development.md`](docs/development.md) §2.1、本文件 §7 |
+| `apps/desktop/build.rs` 的资源嵌入逻辑 | [`docs/development.md`](docs/development.md) §2.1、本文件 §7 |
 | `crates/qinglink-version/**`、版本号构成与递增规则 | [`docs/development.md`](docs/development.md) §2.4、[`protocol/README.md`](protocol/README.md) |
 | 移动端行为、配对流程 | [`apps/mobile/README.md`](apps/mobile/README.md)、[`docs/architecture.md`](docs/architecture.md) 相关时序 |
 | Rust / Dart 编码约定本身 | [`.opencode/rules/rust-coding.md`](.opencode/rules/rust-coding.md)、[`.opencode/rules/dart-coding.md`](.opencode/rules/dart-coding.md)（评审口径见 [`agent.md`](agent.md)） |
@@ -147,7 +142,7 @@
 
 - **本仓库不需要新增测试代码。** 不生成 `#[test]` / `#[cfg(test)]`、`*_test.rs`、`*_test.dart`、
   `tests/` 下的新文件，除非人类在当次任务中明确要求。
-- **不运行测试套件。** 不执行 `cargo test`、`flutter test`、`npm test`。
+- **不运行测试套件。** 不执行 `cargo test`、`flutter test`、`nsh test`。
   `cargo check --workspace --all-targets` 属于静态编译检查（只编译、不运行）允许执行。
 - 既有测试文件保留；本规则不授权删除它们。
 - 验证改用静态手段：
@@ -155,7 +150,7 @@
   ```powershell
   cargo fmt --all --check                              # Rust 格式
   cargo check --workspace --all-targets                # Rust 编译检查
-  cd apps\desktop\web-ui; npm run typecheck            # 前端类型检查
+  nsh check apps\desktop\nsh-panel                     # nsh 面板静态检查
   cd apps\mobile; flutter analyze                      # Dart 静态检查
   ```
 
@@ -173,7 +168,6 @@
 | [`.opencode/rules/dart-coding.md`](.opencode/rules/dart-coding.md) | Dart 命名、类型安全、Riverpod、Widget 模式、常量 |
 | [`agent.md`](agent.md) | 代码审查口径：判定项、严重级别定级表、输出格式与升级条件（语言级细则不重复） |
 | [`docs/architecture.md`](docs/architecture.md) | 仓库级结构与设计取舍 |
-| [`docs/web-api.md`](docs/web-api.md) | 桌面管理接口契约 |
 | [`docs/development.md`](docs/development.md) | 构建、运行、自检、排障、改动约定 |
 
 ---
@@ -186,7 +180,7 @@
 - [ ] §3.1 映射到的每一份文档都已在同一次改动中更新。
 - [ ] 未新增测试代码，未运行测试套件。
 - [ ] 未新增任何脚本（§7）。
-- [ ] 静态检查按改动范围执行（`cargo fmt --all --check`、`cargo check --workspace --all-targets`、`npm run typecheck`、`flutter analyze`）。
+- [ ] 静态检查按改动范围执行（`cargo fmt --all --check`、`cargo check --workspace --all-targets`、`nsh check apps\desktop\nsh-panel`、`flutter analyze`）。
 - [ ] 没有用 §2.2 列举的手段规避行数统计。
 
 **明确禁止的行为**（一律判为未完成）：
@@ -202,23 +196,24 @@
 
 ## 7. 构建与校验：不设脚手架脚本
 
-跨语言编排由 [`apps/desktop/build.rs`](apps/desktop/build.rs) 承担——它相当于 Tauri 的
-`tauri.conf.json` 加 CLI：`web-ui/dist` 缺失或过旧时自动构建前端并内嵌，服务二进制按约定
-从 `apps/desktop/assets/input/` 或 `target/{debug,release}/` 取用。因此本项目**不需要**任何
-包装 `cargo` / `npm` / `flutter` 的脚本。
+跨语言编排由 [`apps/desktop/build.rs`](apps/desktop/build.rs) 承担：它把已经由 nsh CLI
+编译好的 `nsh-panel/dist/bundle.js` 与 `dist/capabilities.json` 用 `include_str!` 嵌进
+exe，并按约定从 `apps/desktop/assets/input/` 或 `target/{debug,release}/` 取用服务二进制。
+因此本项目**不需要**任何包装 `cargo` / `nsh` / `flutter` 的脚本。
 
 版本资源的生成也属于构建脚本：`crates/qinglink-version/build.rs` 维护构建号，
 `apps/desktop/build.rs` 与 `services/qinglink-service/build.rs` 按当前构建号生成
 `VERSIONINFO` 并嵌入（规则见 [`docs/development.md`](docs/development.md) §2.4）。
 
-- 构建、运行、校验、发布一律用语言原生命令：`cargo`、`npm`、`flutter`。
+- 构建、运行、校验、发布一律用语言原生命令：`cargo`、`nsh`、`flutter`。
 - **禁止新增包装脚本**（PowerShell / shell / Node / `cargo` 子命令都一样），也禁止恢复历史上
   存在过的 `scripts/*.ps1` 与行数校验器。
-- 前端工程自带的 npm 命令（`dev` / `build` / `build:fallback` / `typecheck`）属于 Node 工具链
-  的命令面，`build.rs` 直接调用，不受此限制。
+- 修改面板 TSX 后用 `nsh check apps\desktop\nsh-panel` 与
+  `nsh build apps\desktop\nsh-panel -o apps\desktop\nsh-panel/dist` 重新生成产物；发布流水线会
+  校验 `dist` 与源码一致。
 - 真正需要多步顺序的流程（服务资源刷新、发布打包）写在
-  [`docs/development.md`](docs/development.md) 的命令块里，由 `build.rs` 的两条
-  `cargo:warning` 守卫兜底：服务资源旧于服务源码、内嵌界面旧于前端源码。
+  [`docs/development.md`](docs/development.md) 的命令块里，由 `build.rs` 的
+  `cargo:warning` 守卫兜底：服务资源旧于服务源码。
 - 判据与自查方式见 §2.4；模型或贡献者新增"方便一下"的脚本一律按未完成处理。
 
 ---
@@ -227,7 +222,7 @@
 
 | 指标 | 值 |
 | --- | --- |
-| 硬上限 / 警戒线 | 500 行（`.vue` 400）/ 400 行 |
+| 硬上限 / 警戒线 | 500 行（`.tsx` 400）/ 400 行 |
 | §2.3 清单内的超限文件 | 3 |
 | 清单内最大文件 | `apps/mobile/lib/src/screens/scan_folder_screen.dart`（659 行） |
 

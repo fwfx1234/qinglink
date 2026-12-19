@@ -74,7 +74,7 @@ pub(super) fn handle_client(
                     &mut stream,
                     false,
                     "UNAUTHORIZED_DESKTOP",
-                    "桌面程序身份未获授权，请在设置中修复服务安装",
+                    "桌面程序身份未获授权，请在 nsh 面板「管理」页选择「修复服务 / 重新授权」",
                 );
             }
         }

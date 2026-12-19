@@ -8,7 +8,7 @@
 //! 因此不再需要单独一个更新器 exe。
 //!
 //! 结果通过 `--result` 文件回传：**先写结果、后拉起新进程**，避免新进程启动时结果
-//! 尚未落盘；新进程在 `bootstrap` 阶段消费该文件，把失败原因推送到更新状态。
+//! 尚未落盘；新进程在 `bootstrap` 阶段消费该文件，把失败原因写入启动日志。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -29,7 +29,7 @@ struct SelfUpdateArgs {
 /// 检测 `--self-update` 并就地执行自更新；不是自更新调用则返回 `None`。
 ///
 /// 本函数在任何子系统装配之前运行（`cli::classify` 的 preflight 阶段），因此不会
-/// 占用单实例、不会启动 Web 或服务，适合做"等待旧进程退出 → 替换文件"这类操作。
+/// 占用单实例、不会启动托盘或服务，适合做"等待旧进程退出 → 替换文件"这类操作。
 pub fn handle_self_update_command(args: &[String]) -> Option<Result<()>> {
     if !args.iter().any(|arg| arg == "--self-update") {
         return None;
@@ -247,7 +247,7 @@ pub fn consume_update_result(state: &SharedUpdateState, path: Option<&PathBuf>) 
         detail
     };
     state.fail(format!(
-        "更新已完成，但服务重新登记失败：{detail}。请在设置中修复服务安装。"
+        "更新已完成，但服务重新登记失败：{detail}。请在 nsh 面板「管理」页选择「修复服务 / 重新授权」。"
     ));
     true
 }

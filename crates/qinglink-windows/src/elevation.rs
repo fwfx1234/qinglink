@@ -1,3 +1,4 @@
+use std::process::{Command, Stdio};
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
@@ -6,6 +7,34 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 use windows::core::PCWSTR;
+
+/// 调用线程的 COM 公寓守卫。
+///
+/// `ShellExecuteExW("runas")` 的提权由外壳的 COM 组件转发给 AppInfo 服务；在未初始化
+/// COM 的后台线程里调用会直接返回 `ERROR_ACCESS_DENIED (0x80070005)`。这里按 STA
+/// 初始化并在离开时配对释放；线程已属于其他公寓（`RPC_E_CHANGED_MODE`）时保持原样。
+struct ComApartment(bool);
+
+impl ComApartment {
+    fn init() -> Self {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+
+        // SAFETY: 在当前线程初始化 COM，成功返回 S_OK 才需要配对 CoUninitialize。
+        let result = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        Self(result.is_ok())
+    }
+}
+
+impl Drop for ComApartment {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: 与 init 中的成功 CoInitializeEx 一一对应，同线程调用。
+            unsafe {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        }
+    }
+}
 
 /// 通过 UAC 启动提权进程时可能出现的错误。
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +74,14 @@ fn to_wide(value: &str) -> Vec<u16> {
 /// - 子进程以其它非零退出码结束时返回 [`ElevationError::ExecutionFailed`]
 ///   （携带退出码）。
 pub fn run_elevated(executable: &str, args: &str) -> Result<()> {
+    // 已经以管理员身份运行时无需再触发 UAC，直接同步启动助手进程并等它退出。
+    if crate::browser::is_elevated() {
+        return run_direct(executable, args);
+    }
+
+    // ShellExecuteEx("runas") 依赖外壳的 COM 组件，后台线程未初始化 COM 时会
+    // 直接返回 ERROR_ACCESS_DENIED；这里先进入 STA 再调用。
+    let _com = ComApartment::init();
     let verb = to_wide("runas");
     let file = to_wide(executable);
     let params = to_wide(args);
@@ -60,8 +97,7 @@ pub fn run_elevated(executable: &str, args: &str) -> Result<()> {
     };
 
     unsafe {
-        ShellExecuteExW(&mut sei)
-            .map_err(|error| ElevationError::LaunchFailed(error.to_string()))?;
+        ShellExecuteExW(&mut sei).map_err(|error| launch_failure(executable, &error))?;
 
         let process = sei.hProcess;
         if process.is_invalid() {
@@ -78,13 +114,44 @@ pub fn run_elevated(executable: &str, args: &str) -> Result<()> {
         let _ = GetExitCodeProcess(process, &mut exit_code);
         let _ = CloseHandle(process);
 
-        if exit_code == 0 {
-            Ok(())
-        } else if exit_code == 1223 {
-            Err(ElevationError::Cancelled)
-        } else {
-            Err(ElevationError::ExecutionFailed(exit_code))
-        }
+        map_exit_code(exit_code)
+    }
+}
+
+/// 已提权时直接创建助手进程（`raw_arg` 保留调用方拼好的命令行）。
+fn run_direct(executable: &str, args: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+
+    let status = Command::new(executable)
+        .raw_arg(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| ElevationError::LaunchFailed(format!("直接启动助手失败: {error}")))?;
+    let code = status.code().unwrap_or(1) as u32;
+    map_exit_code(code)
+}
+
+/// 助手退出码归一：0 成功，1223 用户取消 UAC，其余按执行失败上报。
+fn map_exit_code(exit_code: u32) -> Result<()> {
+    if exit_code == 0 {
+        Ok(())
+    } else if exit_code == 1223 {
+        Err(ElevationError::Cancelled)
+    } else {
+        Err(ElevationError::ExecutionFailed(exit_code))
+    }
+}
+
+/// 把 `ShellExecuteExW` 的原始错误翻成可操作的提示；`0x80070005` 是最常见的提权被拒。
+fn launch_failure(executable: &str, error: &windows::core::Error) -> ElevationError {
+    if error.code().0 as u32 == 0x8007_0005 {
+        ElevationError::LaunchFailed(format!(
+            "拒绝访问 (0x80070005)：系统未能弹出管理员授权（UAC）。请确认 UAC 已开启并允许提示，或以管理员身份运行 \"{executable}\" 完成修复"
+        ))
+    } else {
+        ElevationError::LaunchFailed(error.to_string())
     }
 }
 

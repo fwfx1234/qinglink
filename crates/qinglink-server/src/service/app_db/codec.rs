@@ -49,6 +49,45 @@ pub struct DbAppEntry {
     pub launch_mode: Option<crate::service::app_scanner::LaunchDisplayMode>,
 }
 
+/// 目录列表/统计/查找用的轻量行：不含 `icon_base64` 大字段。
+///
+/// 列表与概览只关心“有没有图标”和展示字段，把 5–50 KiB 的 base64 载荷逐行读进
+/// 内存再丢弃是目录刷新变慢的主因；这里显式区分载荷与存在性，由 SQL 直接给出
+/// `has_icon`。
+#[derive(Debug, Clone)]
+pub struct DbAppSummary {
+    /// 条目唯一标识。
+    pub id: String,
+    /// 当前显示名称（已应用重命名）。
+    pub name: String,
+    /// 扫描器给出的原始名称。
+    pub original_name: String,
+    /// 可执行文件或快捷方式路径。
+    pub exe_path: String,
+    /// 是否已存有图标载荷（对应 `icon_base64 IS NOT NULL AND icon_base64 <> ''`）。
+    pub has_icon: bool,
+    /// 分类：`Application` 或 `Game`。
+    pub category: String,
+    /// 来源：`StartMenu` / `Steam` / `Custom` / `User` 等。
+    pub source: String,
+    /// 是否在列表中隐藏。
+    pub is_hidden: bool,
+    /// 是否为用户手动添加的条目。
+    pub is_user_added: bool,
+    /// 启动时附加的命令行参数。
+    pub args: Vec<String>,
+    /// Provenance of `icon_base64` (`manual` / `steam` / `executable` / …).
+    pub icon_source: Option<String>,
+    /// Unix seconds of the last icon resolution; used to bust client caches.
+    pub icon_updated_at: Option<i64>,
+    /// 常用（"我的库"）. Owned by the service so it follows the PC.
+    pub is_favorite: bool,
+    /// 置顶到手机首页.
+    pub is_pinned: bool,
+    /// 游戏启动时请求的显示模式。
+    pub launch_mode: Option<crate::service::app_scanner::LaunchDisplayMode>,
+}
+
 impl From<DbAppEntry> for AppEntry {
     fn from(db: DbAppEntry) -> Self {
         AppEntry {

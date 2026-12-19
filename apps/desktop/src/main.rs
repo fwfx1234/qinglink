@@ -12,13 +12,12 @@
 
 //! QingLink 桌面端伴随程序。
 //!
-//! 进程只做五件事，别的都不做：
+//! 进程只做四件事，别的都不做：
 //!
-//! 1. 持有通知区域图标——没有打开浏览器时，这是触达它的唯一入口；
-//! 2. 在手机发起配对时弹出配对提示窗口（同样不依赖浏览器）；
-//! 3. 在 `127.0.0.1:3722` 上提供管理界面及其 API；
-//! 4. 采集、推流并持久化日志；
-//! 5. 保持 `QingLinkService` 运行，并通过已授权的本地命名管道把管理命令转发给它。
+//! 1. 持有通知区域图标，并按 Xbox 键唤起 nsh 手柄面板（唯一可见界面）；
+//! 2. 在手机发起配对时弹出配对提示窗口；
+//! 3. 采集、推流并持久化日志；
+//! 4. 保持 `QingLinkService` 运行，移动端通过服务端 3721 口访问业务能力。
 //!
 //! 所有业务数据都在服务里。见 `docs/architecture.md`。
 //!
@@ -28,20 +27,23 @@
 //! 子模块里：
 //!
 //! - [`cli`]：命令行模式分发（提权辅助进程、`--check-service` 与正常启动）；
-//! - [`bootstrap`]：启动装配（数据目录 → 日志 → 数据库 → Web → 托盘 → 弹窗 → 租约）；
-//! - [`main_loop`]：主循环（HostCommand、托盘事件、配对弹窗、tooltip 同步、消息泵）；
-//! - [`exit`]：退出序列（通知浏览器 → 停 IPC → 租约 → 数据库 → 日志 flush）；
+//! - [`bootstrap`]：启动装配（数据目录 → 日志 → 数据库 → 桌面状态 → 托盘 → 弹窗 → 租约）；
+//! - [`main_loop`]：主循环（托盘事件、配对弹窗、tooltip 同步、消息泵）；
+//! - [`exit`]：退出序列（停 IPC → 租约 → 数据库 → 日志 flush）；
 //! - [`startup_trace`]：`QINGLINK_STARTUP_TRACE` 面包屑；
 //! - [`pairing`]：手机发起配对时的桌面端弹窗（Win32 窗口 + 状态机）；
-//! - [`admin_ui`]：管理界面端口 / URL 与"交给默认浏览器"。
+//! - [`gamepad`]：手柄 Xbox 键监听（后台轮询线程 → 事件通道）；
+//! - [`nsh_panel`]：Xbox 键唤起的原生面板（nsh AppView + 睡眠 / 启动 / 关闭游戏）。
 
-mod admin_ui;
 mod bootstrap;
 mod cli;
 mod exit;
+mod gamepad;
 mod input_install;
 mod logging;
 mod main_loop;
+mod nsh_admin;
+mod nsh_panel;
 mod pairing;
 mod preferences;
 mod self_check;
@@ -49,9 +51,9 @@ mod service;
 mod service_lifecycle;
 mod startup;
 mod startup_trace;
+mod state;
 mod tray;
 mod updater;
-mod web;
 
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -60,12 +62,10 @@ use anyhow::Result;
 
 use crate::startup_trace::trace_step;
 
-/// When `main` started, as opposed to when the web server did.
+/// 进程入口时刻，用于启动面包屑与日志中的耗时统计。
 ///
-/// `/health` reports uptime so a caller can tell "just started" from "running a
-/// while". Measuring from web-server creation was wrong: migration, the secure
-/// input probe, the `--restart-parent` wait and the tray probe all happen
-/// first, so a healthy process reported a few seconds of uptime.
+/// 不能等到子系统装配后再记：数据目录、日志、单实例、会话检查与数据库迁移都在
+/// 前面，晚记会把真正的启动耗时隐藏掉。
 static STARTED_AT: OnceLock<Instant> = OnceLock::new();
 
 fn main() {

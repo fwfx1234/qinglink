@@ -1,12 +1,14 @@
+// 部分异步调用与状态字段暂无 UI 消费者；保留服务完整能力供面板与 CLI 使用。
+#![allow(dead_code)]
+
 //! 桌面端唯一的管理传输通道。
 //!
-//! 桌面进程不持有任何业务数据。管理界面读取或修改的一切都经已授权的本地命名管道
-//! 送到持有 SQLite 目录的 `QingLinkService`。正因如此，在浏览器里做的重命名会立即
-//! 对这台 PC 的每个移动端客户端生效。
+//! 桌面进程不持有任何业务数据。nsh 面板读取或修改的一切都经已授权的本地命名管道
+//! 送到持有 SQLite 目录的 `QingLinkService`。
 
 mod client;
 
-pub use client::{ServiceClient, ServiceEvent, ServiceLinkState, ServiceRuntime, ServiceStatus};
+pub use client::{ServiceClient, ServiceRuntime};
 
 use std::time::Duration;
 
@@ -27,8 +29,7 @@ const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(500);
 
 /// A failure that can be attributed to a specific cause.
 ///
-/// The variants exist so the web layer can map them onto stable HTTP error
-/// codes without parsing message text.
+/// 各变体让调用方按稳定原因分类处理，不必解析错误文本。
 #[derive(Clone, Debug)]
 pub enum ServiceError {
     /// The service is not installed, not running, or the pipe is broken.
@@ -63,4 +64,5 @@ impl std::fmt::Display for ServiceError {
 impl std::error::Error for ServiceError {}
 
 /// Hint shown whenever the desktop cannot reach the service.
-pub const UPGRADE_HINT: &str = "当前服务不支持此管理操作，请在设置中修复（升级）服务";
+pub const UPGRADE_HINT: &str =
+    "当前服务不支持此管理操作，请在 nsh 面板「管理」页选择「修复服务 / 重新授权」";

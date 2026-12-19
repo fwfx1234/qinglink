@@ -5,7 +5,14 @@
 /// The extractor is expected to stay inside this budget by re-encoding at a
 /// smaller edge; the callers only use it as a safety net so a pathological
 /// bitmap cannot grow the transport without bound.
-pub const MAX_ICON_BYTES: usize = 128 * 1024;
+///
+/// Why 40 KiB: the desktop/service control pipe frame is limited to 64 KiB
+/// *after* JSON wrapping (`qinglink_windows::ipc::MAX_FRAME_SIZE`), and a
+/// base64 icon grows by 4/3. A 128 KiB decoded payload encodes to ~174 KiB,
+/// which can never fit one `get_app_icon` response — the write failed with
+/// "pipe JSON payload exceeds 64 KiB" instead of returning the icon. 40 KiB
+/// decoded encodes to ~53 KiB, leaving 10 KiB for the response envelope.
+pub const MAX_ICON_BYTES: usize = 40 * 1024;
 
 /// Whether a base64 icon payload fits the protocol budget.
 ///

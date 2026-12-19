@@ -1,4 +1,4 @@
-//! 交给 Web 层的服务调用句柄。
+//! 交给主循环与 nsh 面板的服务调用句柄。
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -21,7 +21,7 @@ use crate::service::{CALL_TIMEOUT, ServiceError, UPGRADE_HINT};
 /// thread waiting out a slow service costs almost nothing.
 const CALL_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-/// Handle used by the web layer to talk to the service.
+/// 桌面端各线程访问服务管道时共用的句柄。
 #[derive(Clone, Debug)]
 pub struct ServiceClient {
     inner: Arc<Inner>,
@@ -47,6 +47,7 @@ impl ServiceClient {
                 network_ready: false,
                 address: None,
                 last_error: Some("服务状态不可用".into()),
+                version_mismatch: false,
                 capabilities: None,
             },
         }

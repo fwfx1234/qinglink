@@ -43,9 +43,9 @@ pub(crate) struct PipeResponse {
 /// Probe the management protocol once, as a diagnostic.
 ///
 /// The lease uses the lifecycle commands; this goes through the management
-/// handshake instead, so a success also proves the installed service speaks the
-/// protocol the desktop actually needs. Nothing is mutated: `capabilities` is
-/// the read-only negotiation the desktop performs on every connect.
+/// handshake instead, so a success proves the pipe is reachable. A version
+/// difference is reported by the caller as a compatibility warning, not a
+/// connection failure: supported commands still work in compatibility mode.
 pub(crate) fn probe_management_pipe() -> Result<PipeResponse> {
     let request = PipeRequest {
         version: SERVICE_IPC_VERSION,
@@ -63,14 +63,6 @@ pub(crate) fn probe_management_pipe() -> Result<PipeResponse> {
         Duration::from_secs(3),
         &AtomicBool::new(false),
     )?;
-    // An old service answers with its own protocol version. Reporting that as
-    // "reachable" would hide the more useful fact that it needs an upgrade.
-    ensure!(
-        response.version == SERVICE_IPC_VERSION,
-        "服务协议版本不匹配（服务 {} / 桌面端 {}），请升级或修复服务",
-        response.version,
-        SERVICE_IPC_VERSION
-    );
     Ok(response)
 }
 
@@ -164,7 +156,7 @@ impl ServiceLifecycleManager {
             tracing::warn!(
                 "QingLinkService 正在运行，但当前执行环境拒绝访问其命名管道。\
                  服务相关功能（设备、应用目录、配对）在此会话中不可用；\
-                 管理界面与日志仍可正常使用。请在普通用户会话或不受限的终端中启动桌面端。"
+                 面板与日志仍可正常使用。请在普通用户会话或不受限的终端中启动桌面端。"
             );
         } else {
             tracing::warn!(
@@ -189,7 +181,7 @@ impl ServiceLifecycleManager {
             running = state.service_running,
             binary_matches = state.service_binary_matches,
             "QingLinkService 正在运行，但服务协议与桌面端不匹配，管理通道不可用；\
-             请在设置中点击「修复服务（升级）」重新安装当前版本的服务"
+             请按 Xbox 键打开面板，在「管理」页选择「修复服务」重新安装当前版本"
         );
     }
 
@@ -197,11 +189,11 @@ impl ServiceLifecycleManager {
         let state = super::input_install::inspect();
         ensure!(
             state.service_installed,
-            "Windows 服务尚未安装，请在设置中安装服务"
+            "Windows 服务尚未安装，请在 nsh 面板「管理」页选择「修复服务」"
         );
         ensure!(
             state.service_binary_matches,
-            "服务版本不匹配，请在设置中修复服务"
+            "服务版本不匹配，请在 nsh 面板「管理」页选择「修复服务」"
         );
         if !state.service_running {
             // Login startup must never raise UAC. The service ACL grants the
@@ -235,19 +227,22 @@ impl ServiceLifecycleManager {
         };
         let response: PipeResponse =
             qinglink_windows::ipc::request(PIPE_NAME, &request, Duration::from_secs(3), stop)?;
-        // Version first: a service predating the correlated envelope answers
-        // without `request_id` (and with its own protocol version), and that is
-        // an upgrade problem rather than a corrupted reply.
-        ensure!(
-            response.version == SERVICE_IPC_VERSION,
-            "服务协议版本不匹配（服务 {} / 桌面端 {}），请在设置中点击「修复服务（升级）」",
-            response.version,
-            SERVICE_IPC_VERSION
-        );
-        ensure!(
-            response.request_id.as_deref() == Some(request.request_id.as_str()),
-            "服务响应 request_id 不匹配"
-        );
+        // 版本不同只记一条兼容模式日志，不再让租约失败：旧服务仍能完成心跳，
+        // 只是缺少部分管理命令；桌面端会在界面提示更新。
+        if response.version != SERVICE_IPC_VERSION {
+            tracing::debug!(
+                service = response.version,
+                desktop = SERVICE_IPC_VERSION,
+                command,
+                "服务协议版本不同，租约按兼容模式继续"
+            );
+        }
+        if let Some(request_id) = response.request_id.as_deref()
+            && !request_id.is_empty()
+            && request_id != request.request_id
+        {
+            anyhow::bail!("服务响应 request_id 不匹配");
+        }
         ensure!(
             response.ok,
             "服务拒绝请求 ({}): {}",
@@ -296,8 +291,7 @@ pub(crate) fn is_environment_restriction(chain: &str) -> bool {
 /// Whether a transport/refusal error chain points at an outdated service.
 ///
 /// The service being installed and running while the request is refused this way
-/// is the signature of a binary that predates the desktop's protocol, which the
-/// admin interface cannot repair by itself but can name.
+/// 这是服务二进制落后于桌面端协议的特征；面板自身不能绕过提权修复，但可以明确指出原因。
 pub(crate) fn is_protocol_mismatch(chain: &str) -> bool {
     ["服务协议版本不匹配", "request_id 不匹配", "UNKNOWN_COMMAND"]
         .iter()

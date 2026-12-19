@@ -273,14 +273,8 @@ pub fn resolve_and_cache(state: &AppState, id: &str) -> Option<String> {
             &entry.source,
         );
     }
-    let normalized = id.replace('/', "\\").to_ascii_lowercase();
-    let entry = crate::lock_unpoisoned(&state.app_db)
-        .get_all_apps()
-        .ok()?
-        .into_iter()
-        .find(|entry| {
-            entry.id == id || entry.exe_path.replace('/', "\\").to_ascii_lowercase() == normalized
-        })?;
+    let normalized = crate::service::app_catalog::normalize_path(id);
+    let entry = state.find_catalog_entry(id, &normalized).ok().flatten()?;
     resolve_and_remember(
         state,
         &entry.id,
@@ -297,19 +291,15 @@ fn steam_cover_icon(state: &AppState, id: &str) -> Option<String> {
 }
 
 /// Resolve a catalog row for an id, including entries the user blocked.
+///
+/// 按 id / 规范化路径单行查询，不再整表读取后线性查找。
 fn find_entry(state: &AppState, id: &str) -> Result<DbAppEntry, String> {
     let wanted = id.trim();
     if wanted.is_empty() {
         return Err("缺少条目 id".to_string());
     }
-    let normalized = wanted.replace('/', "\\").to_ascii_lowercase();
+    let normalized = crate::service::app_catalog::normalize_path(wanted);
     state
-        .admin_catalog()?
-        .into_iter()
-        // Older clients round-trip the executable path instead of the id.
-        .find(|entry| {
-            entry.id == wanted
-                || entry.exe_path.replace('/', "\\").to_ascii_lowercase() == normalized
-        })
+        .find_catalog_entry(wanted, &normalized)?
         .ok_or_else(|| "目录中不存在该条目".to_string())
 }

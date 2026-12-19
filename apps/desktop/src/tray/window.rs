@@ -148,7 +148,15 @@ extern "system" fn window_procedure(
             // `lparam` and the coordinates in `wparam`.
             let event = (lparam.0 as u32) & 0xffff;
             match event {
-                WM_LBUTTONUP => dispatch(TrayEvent::Action(TrayAction::OpenUi)),
+                WM_LBUTTONUP => {
+                    // 左键点击托盘图标打开管理窗口；已打开时直接带到前台，
+                    // 不往主循环队列里再塞一个会延迟重开的打开请求。
+                    if crate::nsh_admin::is_open() {
+                        crate::nsh_admin::focus_existing();
+                    } else {
+                        dispatch(TrayEvent::Action(TrayAction::OpenAdmin));
+                    }
+                }
                 WM_RBUTTONUP => {
                     show_menu(hwnd, wparam);
                 }
@@ -161,6 +169,9 @@ extern "system" fn window_procedure(
             // notification code, which this menu does not use.
             let id = (wparam.0 as u32) & MENU_ID_MASK;
             match action_for(id) {
+                Some(TrayAction::OpenAdmin) if crate::nsh_admin::is_open() => {
+                    crate::nsh_admin::focus_existing();
+                }
                 Some(TrayAction::Exit) => dispatch(TrayEvent::Action(TrayAction::Exit)),
                 Some(action) => dispatch(TrayEvent::Action(action)),
                 None => {}

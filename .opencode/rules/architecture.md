@@ -30,8 +30,8 @@
                                   qinglink-windows, qinglink-version
 ```
 
-**apps/desktop 不依赖 `qinglink-server`**：桌面端自带 Web 管理面，服务端逻辑只在
-`qinglink-service` 进程里运行。箭头方向即允许的依赖方向，反向依赖一律禁止。
+**apps/desktop 不依赖 `qinglink-server`**：桌面端只有托盘、配对弹窗与两扇 nsh 窗口（快捷面板、管理窗口），
+服务端逻辑只在 `qinglink-service` 进程里运行。箭头方向即允许的依赖方向，反向依赖一律禁止。
 
 ### 依赖规则（严格）
 
@@ -47,7 +47,7 @@
 | `qinglink-discovery` | `qinglink-protocol` | server, storage, domain, windows |
 | `qinglink-windows` | `qinglink-protocol` | server, storage, discovery, domain |
 | `qinglink-server` | `qinglink-protocol`, `qinglink-domain`, `qinglink-storage`, `qinglink-windows`, `qinglink-version` | discovery, apps/*, services/* |
-| `apps/desktop`（`qinglink-desktop`） | `qinglink-protocol`, `qinglink-storage`, `qinglink-windows`, `qinglink-version` | `qinglink-server`（自带 Web 层）, services/* |
+| `apps/desktop`（`qinglink-desktop`） | `qinglink-protocol`, `qinglink-storage`, `qinglink-windows`, `qinglink-version` | `qinglink-server`（只在服务进程运行）, services/* |
 | `services/qinglink-service`（`qinglink-service`） | `qinglink-protocol`, `qinglink-discovery`, `qinglink-server`, `qinglink-storage`, `qinglink-windows`, `qinglink-version` | apps/* |
 
 `qinglink-domain` 与 `qinglink-storage` 是**叶子 crate**：领域逻辑与持久化都必须能
@@ -277,23 +277,26 @@ handler 只做三件事：解析入参、调用下层、把失败映射成错误
 数据库连接、命名管道句柄，或直接调 Win32 API。
 
 ```rust
-// ✅ 真实写法（apps/desktop/src/web/api/service.rs）：Web handler 只把命令交给
-// ServiceClient，命名管道、请求号与重连都由它负责
-pub async fn pause(
-    State(state): State<Arc<WebState>>,
-    Json(request): Json<PauseRequest>,
-) -> Result<Json<Value>, ApiError> {
-    state
-        .service
-        .call(DesktopCommand::SetPaused { paused: request.paused })
-        .await?;
-    Ok(ok(&json!({ "accepted": true, "paused": request.paused })))
-}
+// ✅ 真实写法（apps/desktop/src/nsh_panel/bridge.rs）：host.call 只提取参数、
+// 取得 HostReply 并交给后台线程；管道细节与服务授权都由 ServiceClient 负责
+channel.handle("launch", move |call| {
+    let id = call.data().get("id").and_then(JsonValue::as_str).unwrap_or("").to_string();
+    let reply = call.into_reply();
+    spawn_task(move || {
+        let result = client.call_blocking(
+            DesktopCommand::LaunchApp { id },
+            Duration::from_secs(5),
+        );
+        match result {
+            Ok(_) => resolve(reply, JsonValue::Null),
+            Err(error) => reject(reply, error),
+        }
+    });
+});
 ```
 
-反例（**示意**，不对应任何真实文件）：handler 里 `rusqlite::Connection::open(&db)?`
-然后自己拼 `UPDATE settings ...`，或者直接 `CreateNamedPipeW` + 手写帧。这类写法一旦
-出现，schema 变更与鉴权就散落在路由层，无法统一收口。
+反例（**示意**，不对应任何真实文件）：handler 里直接 `CreateNamedPipeW` + 手写帧，或在
+nsh 引擎线程上同步等管道应答。前者把协议与鉴权散落到面板层，后者会卡住整个 UI。
 
 ### 5.3 禁止在传输层写业务逻辑
 
@@ -346,7 +349,7 @@ crate/模块边界名存实亡。
 | 对象 | 硬上限 |
 |------|--------|
 | 源码单文件（`.rs` / `.dart` / `.ts`） | 500 行 |
-| `.vue` 单文件组件 | 400 行 |
+| `.tsx` 单文件组件 | 400 行 |
 | 单个函数 / 方法 | 120 行 |
 | 文档单篇 | 1200 行 |
 
@@ -380,7 +383,6 @@ crate/模块边界名存实亡。
 | `QINGLINK_REQUIRE_INPUT_ASSETS` | 置 `1` 时内嵌服务资源缺失让**构建失败**；不设只打 `cargo:warning` | desktop `build.rs` |
 | `QINGLINK_INPUT_SERVICE_PATH` | 指定内嵌服务二进制的来源目录（默认按 `assets/input/` → `target/{debug,release}/` 查找） | desktop `build.rs` |
 | `QINGLINK_CI_BUILD_NUMBER` | 由 CI 从 tag 注入构建号，跳过源码指纹自增与状态写回 | `qinglink-version/build.rs` |
-| `QINGLINK_BUILD_WEB` / `QINGLINK_SKIP_WEB_BUILD` | 强制重建前端 / 跳过前端构建直接内嵌现有 `dist` | desktop `build.rs` |
 
 ### 6.2 文件位置
 
@@ -426,10 +428,29 @@ crate/模块边界名存实亡。
 
 ## 7. 桌面端线程模型
 
-桌面端不使用 GUI 框架：主线程负责托盘与配对提示弹窗（两者都直接调用 Win32 API）与窗口消息，
-Web 管理面跑在独立线程的 Axum 上，两者通过 `HostCommand` 通信；后台任务在 Tokio runtime 上。
-**Web 处理函数不得直接触碰只属于 main 线程的状态**，必须走 `HostCommand`。
-完整的进程/线程划分与职责边界见 [`docs/architecture.md`](../../docs/architecture.md) 第 4 节与第 8 节。
+桌面端 UI 只有 Win32 + nsh：主线程负责托盘、配对提示弹窗、**两扇 nsh 窗口**（Xbox 键唤起的
+手柄快捷面板与托盘左键 / 右键菜单打开的完整管理窗口）与窗口消息；没有浏览器管理端的服务线程，也不监听
+任何管理端口。两扇窗口共用同一 bundle 与 host handler，靠 `host.params.mode`（quick / admin）
+分发到不同 TSX 组件。手柄 Xbox 键由专用轮询线程读 XInput，只发事件并共享只读 `GamepadInput`
+句柄；面板在自己的模态循环里读共享按钮缓存的边沿，转成语义 host 事件
+（`nav` 光标移动 / `confirm` 确认 / `back` 返回 / `toggle_filter` 切进程筛选）交给 TSX 自绘光标
+导航；键盘由 `nsh_panel/keyboard.rs` 在模态循环里用 `GetAsyncKeyState` 轮询上升沿，
+映射为同一套 `nav` / `confirm` / `back` / `toggle_filter` 事件，鼠标点按由 TSX 的 `onPress` 直接处理。
+
+快捷面板宿主是屏幕右侧抽屉：`WS_EX_TOOLWINDOW` 不进任务栏，`AnimateWindow` 做滑入/滑出。
+`Closed → Opening → Open → Closing → Closed` 原子状态机丢弃过渡态按键，取代时间型节流；
+Guide 键锁存到物理松开，`clear_pending()` 同时排空积压事件，避免"关了又开 / 开了又关"。
+四个页签：游戏 / 窗口 / 进程 / 管理，管理页按「电源 / 音量与输出 / 显示 / 服务」分组
+（含音量输出通道与分辨率切换，由 `nsh_panel/media.rs` 的 host handler 直接调用本机
+Win32 实现）。管理窗口是普通可最小化窗口，承接应用目录、图标（与手机端同源，含 ICO）、
+设备、日志、设置与诊断，用鼠标键盘操作；建窗后把焦点交给子 `AppView` 窗口，`WM_SIZE`
+同步子窗口尺寸，已打开时只置前聚焦。窗口与 `AppView` 都留在主线程，不得在非 UI 线程建窗。
+
+`HostChannel` 回调运行在 nsh 引擎线程，必须立即返回：服务调用（列游戏/启动）、进程结束、
+窗口枚举/激活/关闭、音量、服务状态与修复、`admin_*` 管理数据都放到后台线程，结果经
+`HostReply` 应答并经 `channel.send` 推回 TSX。面板打开时后台主动拉一次列表，建窗路径不做
+阻塞 IO；图标按 id 或 exe 路径缓存。切换窗口/启动游戏成功后关面板，避免置顶窗挡住目标。
+完整的进程/线程划分与职责边界见 [`docs/architecture.md`](../../docs/architecture.md) 第 4 节。
 
 ---
 

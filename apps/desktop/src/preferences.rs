@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use anyhow::Result;
 use qinglink_storage::database::DatabaseService;
 
 /// 桌面端自己的持久化偏好。
@@ -22,12 +21,16 @@ impl Preferences {
         self.boolean("logging.debug")
     }
 
-    /// 持久化调试日志开关。
-    ///
-    /// # Errors
-    /// 取不到数据库连接或写入失败时返回 `Err`。
-    pub fn set_debug_logging(&self, enabled: bool) -> Result<()> {
-        self.set_boolean("logging.debug", enabled)
+    /// 持久化调试日志开关（管理窗口切换后立即生效，下次启动继续沿用）。
+    pub fn set_debug_logging(&self, enabled: bool) -> anyhow::Result<()> {
+        self.database.with_registered_connection("qinglink/data", |connection| {
+            connection.execute(
+                "INSERT INTO settings(key, value, updated_at) VALUES ('logging.debug', ?1, unixepoch())
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = unixepoch()",
+                [if enabled { "true" } else { "false" }],
+            )?;
+            Ok(())
+        })
     }
 
     /// 读一个布尔偏好：缺失、连接失败或值不是 `true` 都按 `false` 处理。
@@ -43,15 +46,5 @@ impl Preferences {
             .ok()
             .flatten()
             .is_some_and(|value| value == "true")
-    }
-
-    /// 写一个布尔偏好；键不存在时插入，存在时覆盖。
-    fn set_boolean(&self, key: &str, enabled: bool) -> Result<()> {
-        let connection = self.database.connection("qinglink/data")?;
-        connection.execute(
-            "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (key, enabled.to_string()),
-        )?;
-        Ok(())
     }
 }

@@ -31,22 +31,40 @@ pub(super) fn ensure_negotiated(
     {
         return Ok(());
     }
-    let capabilities: Capabilities =
-        exchange(transport, DesktopCommand::Capabilities, inner).and_then(decode)?;
-    if !capabilities.management {
-        return Err(ServiceError::Unsupported(UPGRADE_HINT.into()));
-    }
+    let capabilities = match exchange(transport, DesktopCommand::Capabilities, inner) {
+        Ok(value) => decode::<Capabilities>(value)?,
+        // 旧服务没有 capabilities 命令：按"全部能力都试一次"处理，让服务自己用
+        // UNKNOWN_COMMAND 拒绝不支持的部分，而不是桌面端先把整条链路掐断。
+        Err(ServiceError::Unsupported(_)) => legacy_capabilities(),
+        Err(error) => return Err(error),
+    };
     if let Ok(mut state) = inner.state.lock() {
         state.capabilities = Some(capabilities);
     }
     Ok(())
 }
 
+/// 旧服务的兼容能力集：版本不匹配也允许调用已实现的命令。
+fn legacy_capabilities() -> Capabilities {
+    Capabilities {
+        management: true,
+        pairing: true,
+        pause: true,
+        devices: true,
+        catalog: true,
+        catalog_management: true,
+        app_add: true,
+        app_launch: true,
+        app_icon_manage: true,
+        keep_awake: true,
+    }
+}
+
 /// One request/response exchange with correlation and version checks.
 ///
-/// The checks run in the order that produces the most actionable answer: a
-/// protocol version the desktop cannot use is reported as "upgrade the service",
-/// not as a transport failure, because the pipe itself worked.
+/// 版本不同不再是断路条件：管道能应答就说明服务还活着，已实现的命令照常调用，
+/// 未实现的命令由服务用 `UNKNOWN_COMMAND` 明确拒绝。链路状态标为 `ProtocolMismatch`
+/// 只是为了让界面提示"建议更新两端"。
 pub(super) fn exchange(
     transport: &mut impl Transport,
     command: DesktopCommand,
@@ -64,17 +82,24 @@ pub(super) fn exchange(
     let response = transport.request(&request, &inner.stop)?;
     note_service_version(inner, Some(response.version));
     if response.version != SERVICE_IPC_VERSION {
-        return Err(ServiceError::Unsupported(format!(
-            "服务协议版本不匹配（服务 {} / 桌面端 {}），请在设置中点击「修复服务（升级）」",
-            response.version, SERVICE_IPC_VERSION
-        )));
-    }
-    if response.request_id != request.request_id {
-        // An empty id means a service that predates the correlated envelope, so
-        // it is a version problem rather than a corrupt reply.
-        if response.request_id.is_empty() {
-            return Err(ServiceError::Unsupported(UPGRADE_HINT.into()));
+        tracing::warn!(
+            service = response.version,
+            desktop = SERVICE_IPC_VERSION,
+            "服务协议版本不同，按兼容模式继续；不支持的命令会单独失败"
+        );
+        if let Ok(mut state) = inner.state.lock() {
+            state.service_version = Some(response.version);
+            if state.connected {
+                state.link_state = super::ServiceLinkState::ProtocolMismatch;
+            }
+            state.last_error = Some(format!(
+                "服务协议版本 {} 与桌面端 {} 不同，建议更新；已按兼容模式连接",
+                response.version, SERVICE_IPC_VERSION
+            ));
         }
+    }
+    // 旧服务的应答没有 request_id；空值视为兼容，不把它当成损坏的响应。
+    if !response.request_id.is_empty() && response.request_id != request.request_id {
         return Err(ServiceError::Internal("服务响应 request_id 不匹配".into()));
     }
     if !response.ok {
@@ -92,7 +117,7 @@ fn classify_refusal(code: String, message: String) -> ServiceError {
             message
         }),
         "UNAUTHORIZED_DESKTOP" => ServiceError::Unauthorized(if message.trim().is_empty() {
-            "桌面端身份未获授权，请在设置中修复服务安装".to_string()
+            "桌面端身份未获授权，请在 nsh 面板「管理」页选择「修复服务 / 重新授权」".to_string()
         } else {
             message
         }),
@@ -119,10 +144,10 @@ pub(super) fn decode<T: DeserializeOwned>(value: serde_json::Value) -> Result<T,
 pub(super) fn disconnected_message(state: ServiceLinkState) -> String {
     match state {
         ServiceLinkState::ProtocolMismatch => {
-            "服务协议版本过旧，请在设置中点击「修复服务（升级）」".into()
+            "服务协议版本过旧，请在 nsh 面板「管理」页选择「修复服务 / 重新授权」".into()
         }
         ServiceLinkState::Unauthorized => {
-            "服务未授权当前桌面端，请在设置中点击「修复服务」重新登记".into()
+            "服务未授权当前桌面端，请在 nsh 面板「管理」页选择「修复服务 / 重新授权」".into()
         }
         ServiceLinkState::Connecting => "正在连接服务，请稍后重试".into(),
         ServiceLinkState::Connected | ServiceLinkState::Unreachable => {

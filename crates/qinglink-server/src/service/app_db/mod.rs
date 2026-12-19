@@ -9,7 +9,8 @@
 //! - `steam`：`steam_games` 表读写；
 //! - `usage`：启动历史（`launcher_usage`）与常用 / 置顶标记；
 //! - `scan_state`：`scanner_scan_state` 扫描完成状态；
-//! - `codec`：行解码辅助（[`DbAppEntry`] 与 `args` 列编解码）。
+//! - `query`：SQL 级目录过滤/分页/计数与单行查找（不读图标载荷）；
+//! - `codec`：行解码辅助（[`DbAppEntry`]、[`DbAppSummary`] 与 `args` 列编解码）。
 
 use std::sync::Arc;
 
@@ -18,13 +19,15 @@ use qinglink_storage::database::DatabaseService;
 mod codec;
 mod database;
 mod entries;
+mod query;
 mod scan_state;
 mod scan_sync;
 mod settings;
 mod steam;
 mod usage;
 
-pub use codec::DbAppEntry;
+pub use codec::{DbAppEntry, DbAppSummary};
+pub use query::{AppListQuery, CatalogCounts, CatalogKindCounts};
 
 /// 启动器目录数据库访问对象，在 `qinglink/scanner` 库上读写扫描结果。
 #[derive(Debug)]

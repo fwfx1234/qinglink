@@ -8,7 +8,7 @@
 //! 本模块自己持有整条链路：一个隐藏的顶层窗口、一次显式检查的
 //! `Shell_NotifyIcon(NIM_ADD)`，以及通知区域尚未就绪时的有界重试。每个可能失败的
 //! 步骤都会记下原因，[`TrayController::registration`] 把它暴露给 `--self-check`
-//! 与 Web 界面。
+//! 与日志。
 //!
 //! # 线程模型
 //!

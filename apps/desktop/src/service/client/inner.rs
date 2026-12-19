@@ -10,7 +10,7 @@ use tokio::sync::{broadcast, oneshot};
 use super::{ServiceEvent, ServiceState};
 use crate::service::ServiceError;
 
-/// Maximum queued calls before the web layer starts rejecting them.
+/// 调用队列容量；达到上限后所有调用方都快速失败，不再排队等待。
 pub(super) const QUEUE_CAPACITY: usize = 64;
 
 /// 一次调用的应答通道：worker 把结果送回等待中的调用方。

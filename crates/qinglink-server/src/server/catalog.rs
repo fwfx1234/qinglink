@@ -33,6 +33,86 @@ impl AppState {
             .get_all_apps()
     }
 
+    /// 按 SQL 级过滤/分页读取目录摘要，返回（当前页、匹配总数）。
+    ///
+    /// 列表只取展示字段与 `has_icon`，不读 `icon_base64` 载荷：这是管理窗口应用页与
+    /// 快捷面板游戏列表从“整表读进内存再过滤”改为按需查询的入口。
+    ///
+    /// # Errors
+    /// 目录数据库锁中毒或查询失败时返回 `Err`。
+    pub fn query_catalog_apps(
+        &self,
+        query: &crate::service::app_db::AppListQuery,
+    ) -> Result<(Vec<crate::service::app_db::DbAppSummary>, usize), String> {
+        self.app_db
+            .lock()
+            .map_err(|_| "catalog database is unavailable".to_string())?
+            .list_apps(query)
+    }
+
+    /// 目录统计：按类别在 SQL 中聚合，不读取图标载荷。
+    ///
+    /// # Errors
+    /// 目录数据库锁中毒或查询失败时返回 `Err`。
+    pub fn catalog_counts(&self) -> Result<crate::service::app_db::CatalogCounts, String> {
+        self.app_db
+            .lock()
+            .map_err(|_| "catalog database is unavailable".to_string())?
+            .catalog_counts()
+    }
+
+    /// 可见目录摘要（不含隐藏、已删除），按显示名排序。
+    ///
+    /// # Errors
+    /// 目录数据库锁中毒或查询失败时返回 `Err`。
+    pub fn visible_catalog_summaries(
+        &self,
+    ) -> Result<Vec<crate::service::app_db::DbAppSummary>, String> {
+        self.app_db
+            .lock()
+            .map_err(|_| "catalog database is unavailable".to_string())?
+            .visible_catalog_summaries()
+    }
+
+    /// 已隐藏（未删除）目录摘要，按显示名排序。
+    ///
+    /// # Errors
+    /// 目录数据库锁中毒或查询失败时返回 `Err`。
+    pub fn hidden_catalog_summaries(
+        &self,
+    ) -> Result<Vec<crate::service::app_db::DbAppSummary>, String> {
+        self.app_db
+            .lock()
+            .map_err(|_| "catalog database is unavailable".to_string())?
+            .hidden_catalog_summaries()
+    }
+
+    /// 按 id 或规范化可执行路径查找一条目录记录（单行查询）。
+    ///
+    /// # Errors
+    /// 目录数据库锁中毒或查询失败时返回 `Err`。
+    pub fn find_catalog_entry(
+        &self,
+        id: &str,
+        normalized_path: &str,
+    ) -> Result<Option<crate::service::app_db::DbAppEntry>, String> {
+        self.app_db
+            .lock()
+            .map_err(|_| "catalog database is unavailable".to_string())?
+            .find_app(id, normalized_path)
+    }
+
+    /// 条目 id 是否已存在于未删除目录中。
+    ///
+    /// # Errors
+    /// 目录数据库锁中毒或查询失败时返回 `Err`。
+    pub fn catalog_entry_exists(&self, id: &str) -> Result<bool, String> {
+        self.app_db
+            .lock()
+            .map_err(|_| "catalog database is unavailable".to_string())?
+            .app_exists(id)
+    }
+
     /// Spawn a background catalog scan for `kind` and return immediately.
     ///
     /// Scans are serialized through `scan_gate`, so concurrent triggers queue

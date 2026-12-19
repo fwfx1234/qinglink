@@ -24,12 +24,10 @@ pub(super) fn add_app(
     let kind = qinglink_server::server::normalize_catalog_kind(kind);
     let id = app_id_for_path(&exe_path);
     // A stable id makes a repeated add an explicit conflict instead of a
-    // second row for the same executable.
+    // second row for the same executable. 冲突检查按主键单行查询，不再读整表。
     if state
-        .admin_catalog()
+        .catalog_entry_exists(&id)
         .map_err(CommandError::internal)?
-        .iter()
-        .any(|entry| entry.id == id)
     {
         return Err(CommandError::new("CONFLICT", "该可执行文件已在目录中"));
     }

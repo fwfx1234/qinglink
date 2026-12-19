@@ -14,7 +14,7 @@ pub struct StartupOptions {
     pub self_check: bool,
     /// Probe the service pipe, print the result, and exit.
     pub check_service: bool,
-    /// 自更新完成后由新进程带回的结果文件，装配 Web 后消费并删除。
+    /// 自更新完成后由新进程带回的结果文件，启动装配阶段消费并删除。
     pub update_result: Option<PathBuf>,
 }
 

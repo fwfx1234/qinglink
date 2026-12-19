@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 const TRACKED_DIRS: &[&str] = &[
     "apps/desktop/assets",
     "apps/desktop/src",
-    "apps/desktop/web-ui/src",
+    "apps/desktop/nsh-panel",
     "crates/qinglink-version/src",
     "protocol",
     "services/qinglink-service/src",

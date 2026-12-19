@@ -1,8 +1,8 @@
 # QingLink 架构
 
 本文档描述 QingLink 当前的进程划分、数据归属与模块职责。**如果只读一份文档就
-要改这个项目，读这一份。** 接口细节见 [`web-api.md`](web-api.md)，构建与排障见
-[`development.md`](development.md)。
+要改这个项目，读这一份。** 手机协议细节见 [`protocol/v2.md`](../protocol/v2.md) 与
+[`protocol/requests.md`](../protocol/requests.md)，构建与排障见 [`development.md`](development.md)。
 
 ---
 
@@ -14,13 +14,13 @@
    应用目录、用户重命名、隐藏状态、已配对设备全部由 `QingLinkService.exe`
    （LocalSystem）读写。桌面端和移动端都是它的客户端。
 2. **控制端可以换，数据不跟着走。**
-   换一台手机、换一个浏览器、甚至换一台 PC 上的另一个用户会话，只要连的是
+   换一台手机、换一个桌面端、甚至换一台 PC 上的另一个用户会话，只要连的是
    同一台 PC，看到的就是同一份数据。这是"数据跟随 PC"的字面含义。
 3. **桌面端是薄壳。**
-   它只做五件事：托盘图标、配对提示窗口、本地 Web 服务、日志采集、把管理请求代理给服务。
+   它只做四件事：托盘图标、配对提示窗口、Xbox 键唤起的 nsh 面板、日志采集与服务租约。
    它**不**直接读写业务数据——它对业务数据（`qinglink.db`、`config\`）没有权限，
    这正是结构上强制这条原则的原因。唯一例外是 `%ProgramData%\QingLink\logs\`：
-   那里 ACL 额外给 `BUILTIN\Users` 授予只读，界面因此能直接读服务日志（见第 3 节）。
+   那里 ACL 额外给 `BUILTIN\Users` 授予只读，排障时可直接读服务日志（见第 3 节）。
 4. **日志与界面绝不能让核心功能起不来。**
    日志目录不可写、前端没构建、托盘注册失败，都必须降级而不是让进程退出。
 
@@ -46,28 +46,23 @@
 │ 普通用户权限                  │   │ · 控制端，不持有业务数据     │
 │                              │   └───────────────────────────┘
 │  · 系统托盘图标               │
-│  · 配对提示弹窗（不依赖浏览器） │
-│  · 本地 Web 服务 :3722        │
-│  · 日志采集/查询/持久化        │
+│  · 配对提示弹窗               │
+│  · nsh 手柄面板（唯一可见界面）│
+│  · 日志采集与持久化            │
 │  · 与服务的租约心跳            │
-└───────────┬──────────────────┘
-            │ HTTP + WS /api/admin/v1/*
-┌───────────┴──────────────────┐
-│ 浏览器管理界面 (Vue 3 SPA)     │
-│ · 内嵌在 exe 中，无需部署       │
 └──────────────────────────────┘
 ```
 
-### 三套接口的边界
+### 两套对外接口的边界
 
 | 接口 | 端口 | 使用者 | 能改业务数据吗 |
 | --- | --- | --- | --- |
-| `WS /api/v2/events`、`/api/v2/*` | 3721 | 移动端 | 是：重命名、新增、删除、隐藏、常用/置顶、图标；另有启动应用、管理进程、键鼠 |
-| `HTTP/WS /api/admin/v1/*` | 3722 | 本机浏览器 | 是：重命名、新增、删除、隐藏、常用/置顶、图标、撤销设备 |
-| UDP 发现 | 3723 | 移动端 | 否 |
+| `WS /api/v2/events`、`/api/v2/*` | 3721 | 移动端 App | 是：重命名、新增、删除、隐藏、常用/置顶、图标；另有启动应用、管理进程、键鼠 |
+| UDP 发现 | 3723 | 移动端 App | 否 |
 
-移动端与桌面管理端读写的是**同一份服务端目录数据**（`scanner_apps`），差别只在
-界面与暴露的字段，不在权限；完整命令清单见 5.2 节。
+桌面端与服务端之间只有授权命名管道，不暴露任何 HTTP 端口。桌面端面板与移动端共同读写
+**同一份服务端目录数据**（`scanner_apps`），差别只在界面与暴露的字段，不在权限；
+完整命令清单见 5.2 节。
 
 ---
 
@@ -92,7 +87,7 @@
 （`crates/qinglink-storage/src/paths.rs` 里用 `icacls` 强制），业务数据
 （`qinglink.db`、`config\`）因此对普通用户权限的桌面端**在结构上不可写**，
 它不可能绕过服务直接改业务数据。唯一的例外是 `logs\` 子树：同一个函数额外给
-`BUILTIN\Users` 授予 `(OI)(CI)(RX)`，好让管理界面在服务出问题时能直接读到
+`BUILTIN\Users` 授予 `(OI)(CI)(RX)`，好让桌面端排障时能直接读到
 `QingLinkService.log.<日期>` 说明原因，而不是只报一句"服务失败"。
 
 `QINGLINK_DATA_DIR` 环境变量可以覆盖数据目录，用于测试与便携部署。
@@ -106,7 +101,7 @@ original_name   TEXT NOT NULL      -- 同上，保留用于恢复
 display_name    TEXT               -- 用户重命名；NULL/空 表示"用 name"
 exe_path        TEXT NOT NULL
 icon_base64     TEXT               -- 懒提取；扫描时不批量提图标。恒为 128×128 PNG：
-                                   -- 素材居中、最长边铺满画布（见 docs/web-api.md §4.16）
+                                   -- 素材居中、最长边铺满画布（见 protocol/v2.md 的图标约定）
 icon_path       TEXT               -- 图标取自哪个文件；手动指定时就是该路径
 icon_source     TEXT               -- manual/steam/shortcut/executable/image/shell/none
 icon_updated_at INTEGER            -- 上次解析图标的 Unix 秒，客户端据此破图标缓存
@@ -142,17 +137,36 @@ steam/software/other 等更细的标签，管理面不暴露这些。
 main 线程（也是唯一拥有 Windows 消息队列的线程）
 ├─ 托盘图标：创建、持有、销毁都必须在这个线程
 ├─ 配对提示弹窗：手机发起配对时显示，配对成功 / 超时 / 取消后自动隐藏
-├─ Windows 消息泵：每 50ms 抽一次，托盘与弹窗事件都依赖它
-├─ 主循环：处理 HostCommand / TrayAction / PromptEvent / 状态同步
+├─ Windows 消息泵：空闲 50ms 抽一次，有 nsh 窗口打开时 8ms 抽一次；托盘与弹窗事件都依赖它
+├─ 主循环：处理 TrayAction / PromptEvent / 手柄事件 / 状态同步
+├─ Xbox 键面板：手柄事件到达时弹出 nsh 面板（屏幕右侧抽屉：无边框置顶窗内嵌 AppView，
+│  从右滑入/滑出（动画负责显示，不用 SWP_SHOWWINDOW 抢先露出）+ 浅色简约风格；
+│  宿主窗用 WS_EX_TOOLWINDOW，不进任务栏。四个页签：游戏 / 窗口 / 进程 / 管理；
+│  支持启动/关闭游戏、切换与关闭窗口、结束进程、睡眠、修复服务与重新授权。
+│  非模态：`show()` 建窗后立即返回，主循环每拍 `tick()` 轮询手柄/键盘并收口关闭请求；
+│  物理按下/松开边沿锁存，关闭后清掉积压 Guide 事件，不用时间节流。
+│  游戏/窗口/进程图标按 id 或路径缓存；前端错误经 log_error 上报桌面端日志；
+│  列表全部后台拉取，不阻塞建窗
+└─ 管理窗口（`nsh_admin.rs`）：同样非模态，托盘左键或右键菜单打开；与手柄面板共用
+   同一份 bundle 与 `pump_messages()`，两窗可同时存在、互不阻塞
 └─ 退出序列（`exit.rs`）：停 IPC worker → 服务租约 → 数据库 → 日志 flush（最后）
 
-qinglink-service-ipc 线程（1 个）
-└─ 独占命名管道；所有服务命令串行经过它
+qinglink-gamepad 线程（1 个）
+└─ 每 100ms 轮询 XInput 的 Xbox 键（Guide），上升沿经事件通道交给 main 线程；
+   同时把只读的 `GamepadInput` 句柄共享给主循环每拍的面板输入轮询；DLL 缺失或序号
+   不可用时静默禁用，不阻断启动
 
-qinglink-web 线程（1 个，内含多线程 Tokio runtime）
-├─ Axum HTTP + WebSocket 服务
-├─ pump_service_events：服务事件 → 浏览器广播
-└─ pump_logs：日志合并成 200ms 一帧
+qinglink-panel-task（临时，按需）
+└─ 两扇 nsh 窗口的 host.call 各起一个短线程（`spawn_task` 统一用 catch_unwind 兜底，
+   panic 时写日志，避免线程静默死亡）：列游戏 / 启动游戏走 ServiceClient 管道，
+   结束进程走 qinglink-windows::process::kill，窗口枚举/激活/关闭与睡眠走
+   qinglink-windows（platform_windows / power::sleep），服务状态与修复由
+   input_install 提供；结果用 HostReply 应答并用 HostChannel.send 推回 TSX。
+   引擎回调线程绝不阻塞。
+
+qinglink-service-ipc 线程（1 个）
+└─ 桌面侧命令经队列串行发出，每次调用独立连接命名管道；服务端每个连接交给
+   独立处理线程（见 5.2），慢请求只阻塞它自己
 
 服务租约线程（1 个，ServiceLifecycleManager）
 ├─ 启动时准备服务，之后每 2 秒发一次心跳 / 注册父进程
@@ -176,7 +190,26 @@ qinglink-web 线程（1 个，内含多线程 Tokio runtime）
 - **不要在 main 线程上等同步 IO。** 管道调用会阻塞最多 3 秒；配对弹窗的
   「取消配对」因此走 `pairing/cancel.rs` 的专用线程，结论经事件通道回到主循环。
 - **不要在主循环里做阻塞 IO。** 管道调用会阻塞最多 3 秒。
-- **Web 层不能直接调用只属于 main 线程的东西**，必须走 `HostCommand` 通道。
+- **面板不直接调用只属于 main 线程的东西**：窗口、托盘与配对弹窗只在 main 线程创建/销毁；
+  面板需要的本机动作一律经 `HostChannel` 交给后台线程。
+- **手柄事件只在 main 线程落地**：轮询线程只发 Xbox 键事件；两扇 nsh 窗口（手柄面板与
+  管理窗口）都**非模态**，窗口与 `AppView` 只在 main 线程创建/销毁。`show()` 建窗后立即
+  返回，主循环每拍调用 `pump_messages()` 派发托盘/窗口消息，再依次 `nsh_panel::tick()`
+  与 `nsh_admin::tick()`：前者读取共享 `GamepadInput` 的按钮边沿与 `GetAsyncKeyState`，
+  转成**语义 host 事件**推给 TSX：`nav`（dx 切页签 / dy 移光标）、`confirm`（A 确认）、
+  `back`（B 返回/关窗口）。Xbox 键再次按下也关闭（`previous` 初值含当前键态，须松开再按），
+  关闭后清掉积压事件；窗口过程与后台动作只置位 `CLOSE_REQUESTED`，真正销毁统一在主循环
+  的 `tick()` 收口，因此两扇窗口可同时打开，主循环消息泵不会因弹窗暂停。
+  不用键盘消息交给 nsh 焦点系统，因为 nsh 的 View 焦点只由 Tab 移动、方向键默认滚动——
+  自绘光标（游戏前端模型）才可手柄操控。
+- **面板不阻塞引擎/UI 线程**：`HostChannel` 的回调在 nsh 引擎线程运行且必须立即返回，
+  因此列游戏 / 启动 / 结束进程 / 枚举与切换窗口 / 服务状态与修复都在
+  `nsh_panel/bridge.rs` 起的后台线程里做；列游戏 / 启动走
+  `ServiceClient::call_blocking`（管道），睡眠、`process::kill`、`enum_windows` /
+  `focus_window` 是 `qinglink-windows` 的本地调用，结果经 `HostReply` 应答并经
+  `host.on` 推回 TSX。切换窗口/启动游戏成功后调 `request_close()` 关面板，避免置顶面板挡住目标窗口。
+  nsh 的 `shader` feature（wgpu）已关闭：它会引入 windows 0.61/0.62 两个 `windows-core`
+  版本，在 D3D12 处类型冲突；面板只用基础 View/Text，不需要着色器。
 
 ---
 
@@ -187,21 +220,36 @@ apps/desktop/src/
 ├── main.rs              唯一入口：进程起始时刻 + 启动顺序接线（cli → bootstrap → main_loop → exit）
 ├── startup.rs           命令行参数（--startup / --restart-parent / --self-check / --check-service）
 ├── cli.rs               命令行模式分发：提权辅助进程 / 服务探针 / 正常启动的分流
-├── bootstrap.rs         启动装配：数据目录 → 日志 → 数据库 → Web → 托盘 → 服务租约
-├── main_loop.rs         主循环：HostCommand、托盘事件、配对弹窗、tooltip 同步、Windows 消息泵
-├── exit.rs              退出序列：通知浏览器 → 停 IPC worker → 服务租约 → 数据库 → 日志 flush
+├── bootstrap.rs         启动装配：数据目录 → 日志 → 数据库 → 桌面状态 → 托盘 → 服务租约
+├── main_loop.rs         主循环：托盘事件、配对弹窗、手柄事件、tooltip 同步、Windows 消息泵
+├── gamepad.rs           手柄输入（XInputGetStateEx 动态加载 + 后台轮询 + GamepadInput 共享句柄）
+├── nsh_panel.rs         Xbox 键唤起的快捷面板：置顶宿主窗口 + nsh AppView 子窗口 + 主循环 tick 输入轮询
+│   ├── bridge.rs        HostChannel 装配与异步应答（host.call 必须 resolve/reject；含修复服务与音量）
+│   ├── admin_bridge.rs  完整管理窗口的 admin_* host handler（快照 / 应用 / 6 线程并发图标 / 设备 / 日志 / action）
+│   ├── admin_actions.rs 管理窗口 action 表（重命名 / 隐藏 / 常用 / 置顶 / 删除 / 启动 / 刷新图标 / 撤销设备 / 设置开关等）
+│   ├── games.rs         游戏列表、图标缓存、最近启动、启动/结束
+│   ├── icon.rs          图标载荷 → data: URL；ICO 容器经解码转 PNG，失败保留 image/x-icon 兜底
+│   ├── keyboard.rs      键盘轮询（方向 / Tab / Enter / Esc / Y）映射为与手柄同一套 host 事件
+│   ├── media.rs         音量输出通道切换与分辨率切换 host handler（本机 Win32 直接调用）
+│   └── system.rs        窗口/进程枚举与分组、图标解析与缓存、结束进程/关窗
+├── nsh_admin.rs         托盘左键打开的完整管理窗口：普通可最小化窗口 + 同一 bundle（mode=admin），非模态可与面板并存
+├── state.rs             桌面端共享状态：设置镜像、安全输入安装状态、日志系统与偏好
+├── nsh-panel/           面板 TSX 源码与构建产物（nsh CLI 编译为 dist/bundle.js + dist/capabilities.json，均在构建期嵌入二进制）
+│   ├── nsh.json         面板元数据与 host 能力声明
+│   ├── App.tsx          入口：按 host.params.mode 分发 QuickPanel / AdminApp
+│   └── src/             types.ts / ui.tsx / quick*.tsx / admin*.tsx（快捷面板、管理窗口与其子页面）
+├── exit.rs              退出序列：停 IPC worker → 服务租约 → 数据库 → 日志 flush
 ├── startup_trace.rs     QINGLINK_STARTUP_TRACE 面包屑（`trace_step`）
-├── admin_ui.rs          管理界面端口 / URL 与"交给默认浏览器"
 ├── self_check.rs        --self-check 诊断：托盘图标像素统计 + 注册结果 + PNG
 ├── preferences.rs       桌面端自己的设置（当前只有 debug_log）
 ├── service_lifecycle.rs 与服务的租约：注册父进程、心跳、退出时停服务
 ├── input_install.rs     提权辅助进程入口（`--install-input` 分支），与 input_install/ 同目录
 ├── input_install/       安全输入服务的安装/修复/启停（含提权辅助进程）
 ├── service/             命名管道客户端
-│   ├── mod.rs           ServiceError（错误分类是 HTTP 错误码的唯一来源）
+│   ├── mod.rs           ServiceError（错误按稳定原因分类，调用方不解析错误文本）
 │   └── client/          请求-响应、快照轮询与 IPC 线程
 │       ├── mod.rs       模块边界：子模块声明与对外重导出
-│       ├── handle.rs    交给 Web 层的调用句柄：发命令、等回执
+│       ├── handle.rs    交给主循环与面板的调用句柄：发命令、等回执
 │       ├── inner.rs     worker 线程与调用方共享的运行时内核
 │       ├── runtime.rs   worker 线程生命周期：启动、停机、退出时释放队列
 │       ├── worker.rs    worker 主循环：排空调用队列、按退避重连、驱动快照刷新
@@ -216,10 +264,10 @@ apps/desktop/src/
 │   ├── collector.rs     tracing Layer：写入 buffer/broadcast
 │   ├── subscriber.rs    订阅器装配 + 日志级别解析 + `set_hook` 崩溃兜底
 │   ├── directory.rs     桌面端与服务端两个日志目录的列举（不可读时返回空列表）
-│   ├── log_file.rs      文件名白名单校验 + 有界读取（下载与诊断包共用）
+│   ├── log_file.rs      文件名白名单校验 + 有界读取（排障时共用）
 │   ├── service_log.rs   解析 `QingLinkService` 的滚动文本日志并分页
 │   └── system.rs        组装完成的日志系统：内存 sink + 运行时级别开关
-├── updater/             自更新状态机与执行器（见 9.5）
+├── updater/             自更新执行器（见 9.5）
 │   ├── mod.rs           UpdatePhase 状态机 + 快照视图 + 后台任务调度
 │   ├── github.rs        Releases API 查询与 tag 解析
 │   ├── http.rs          经 PowerShell `Invoke-WebRequest` 的最小 HTTPS GET
@@ -235,21 +283,13 @@ apps/desktop/src/
 │   ├── report.rs        注册报告/状态模型、blocked_reason 分类、tooltip 文本
 │   ├── menu.rs          菜单定义与 TrayAction 映射
 │   └── icon.rs          SVG 光栅化（**必须保留颜色**，见第 6 节）
-├── pairing/             配对提示弹窗（见 9.4）
-│   ├── mod.rs           PairingPrompt 状态机 + PromptEvent
-│   ├── window.rs        可见窗口与窗口过程（点击 → 事件）
-│   ├── layout.rs        窗口几何、DPI 换算、子控件创建
-│   ├── fonts.rs         由系统消息字体派生的两套字体
-│   ├── cancel.rs        「取消配对」的专用线程
-│   └── text.rs          弹窗文案
-└── web/                 本地 Web 服务
-    ├── mod.rs           路由 + 静态资源 + 两个事件泵
-    ├── state.rs         WebState / HostCommand / ServerEvent / SharedSettings
-    ├── error.rs         ApiError → 统一 {ok,error} 信封
-    ├── ws.rs            /events 事件套接字（订阅、背压、引导帧）
-    ├── assets.rs        内嵌前端产物（由 build.rs 生成）
-    └── api/             REST 处理函数，按资源分文件
-        └── catalog/     应用目录：门面重导出 + listing/icons/entries/scan/launch/batch/support
+└── pairing/             配对提示弹窗（见 9.4）
+    ├── mod.rs           PairingPrompt 状态机 + PromptEvent
+    ├── window.rs        可见窗口与窗口过程（点击 → 事件）
+    ├── layout.rs        窗口几何、DPI 换算、子控件创建
+    ├── fonts.rs         由系统消息字体派生的两套字体
+    ├── cancel.rs        「取消配对」的专用线程
+    └── text.rs          弹窗文案
 ```
 
 ### 5.1 服务客户端（`service/`）
@@ -322,13 +362,13 @@ apps/desktop/src/
 
 ### 5.2.1 链路状态分类
 
-链路状态由 `apps/desktop/src/service/client/state.rs` 的 `ServiceLinkState` 分类，并写进
-`GET /service` 的 `state`。两端是正常的，中间三种失败互不相同：
+链路状态由 `apps/desktop/src/service/client/state.rs` 的 `ServiceLinkState` 分类，供主循环
+与面板判断该显示"正在连接"还是引导修复。两端是正常的，中间三种失败互不相同：
 
 | 状态 | 判据 | 正确处置 |
 | --- | --- | --- |
 | `connected` | 收到过快照且握手成功 | — |
-| `connecting` | 还没收到过快照，也还没记录过失败（进程刚启动，或刚调过 `POST /service/reconnect`） | 显示"正在连接"，不要引导重装 |
+| `connecting` | 还没收到过快照，也还没记录过失败（进程刚启动） | 显示"正在连接"，不要引导重装 |
 | `protocol_mismatch` | 应答的 `version` 缺失或不等于 `SERVICE_IPC_VERSION`；或应答 `UNKNOWN_COMMAND` | 重装（修复）服务 |
 | `unauthorized` | 应答 `UNAUTHORIZED_DESKTOP`（可信桌面端哈希不匹配） | 重装（修复）服务以重新登记 |
 | `unreachable` | 传输层失败（管道缺失/被拒/超时） | 安装、启动，或检查执行环境 |
@@ -389,6 +429,21 @@ apps/desktop/src/
 单次响应帧上限 64 KiB（命名管道帧限制），因此分页函数会**按序列化后的字节数**
 收缩当前页并返回精确的 `next_offset`，绝不静默丢行。
 
+服务端并发与目录查询（`service_main` / `app_db/query.rs`）：
+
+- **每个连接一个处理线程**：accept 循环把连接交给 `qinglink-ipc-client` 线程执行
+  `dispatch::handle_client`，最多同时 16 个（`ClientSlots` RAII 名额，满载按 10ms
+  轮询等空位，停机即放弃）；线程句柄定期清理，停机时先 join 所有处理线程，再停网络与
+  会话代理。慢请求（整表、图标解析、扫描持锁、3 秒读取超时）因此只阻塞它自己的连接，
+  不再堵住桌面端每 500ms 的快照、配对与心跳。
+- **目录读取下推到 SQL**：`ListApps` / `GetCatalog` / 隐藏列表 / `GetCatalogStats` /
+  `GetApp` / 单条按 id 或规范化路径查找 / `AddApp` 查重都不再先把整表（含
+  `icon_base64`）读进内存再过滤。`list_apps` 在 SQL 内完成 kind / 隐藏 / 常用 / 查询词
+  LIKE（转义 `%`、`_`、`\`）过滤、按显示名排序、`LIMIT/OFFSET` 与 `COUNT(*)`；
+  `catalog_counts` 用 `GROUP BY is_game` 一次聚合；`find_app` 按主键或规范化路径单行
+  命中。摘要类型 `DbAppSummary` 只带 `has_icon` 布尔位，不携带图标载荷。
+  `AppState::admin_catalog()` 全表接口保留给图标回填等初始化路径，管理命令不再调用它。
+
 ### 5.3 crate 清单与职责
 
 7 个 crate 加两个可执行入口；"内部依赖"一列是各自 `Cargo.toml` 的真实取值，
@@ -404,27 +459,26 @@ apps/desktop/src/
 | `crates/qinglink-windows` | Windows 平台封装：输入注入、显示/音频、进程与电源、安全桌面、单实例、完整性 | `qinglink-protocol` |
 | `crates/qinglink-server` | 局域网 `/api/v2/*` 的 HTTP/WS、认证、扫描与目录服务、`scanner_apps` 读写 | `qinglink-protocol`、`qinglink-domain`、`qinglink-storage`、`qinglink-version`、`qinglink-windows` |
 | `services/qinglink-service`（`QingLinkService.exe`） | LocalSystem 服务：业务数据所有者、TCP 3721 / UDP 3723、命名管道管理面、会话输入代理 | `qinglink-protocol`、`qinglink-discovery`、`qinglink-server`、`qinglink-storage`、`qinglink-version`、`qinglink-windows` |
-| `apps/desktop`（`QingLink.exe`） | 托盘 + 本地管理 Web + 日志 + 服务租约与命令代理 | `qinglink-protocol`、`qinglink-storage`、`qinglink-version`、`qinglink-windows`（**不依赖** `qinglink-server`） |
+| `apps/desktop`（`QingLink.exe`） | 托盘 + nsh 手柄面板 + 日志 + 服务租约与命令代理 | `qinglink-protocol`、`qinglink-storage`、`qinglink-version`、`qinglink-windows`（**不依赖** `qinglink-server`） |
 
 ### 5.4 三端职责与构建编排
 
-仓库里有三门语言、五个可独立构建的单元。**产物被谁内嵌，就住在谁下面**——这与 Tauri
+仓库里有三门语言、四个可独立构建的单元。**产物被谁内嵌，就住在谁下面**——这与 Tauri
 把 Rust 放进 `src-tauri/` 是同一种安排：
 
 | 单元 | 目录 | 构建器 | 产物 | 约束 |
 | --- | --- | --- | --- | --- |
 | Rust 库 | `crates/` | Cargo | 无独立产物 | 依赖方向见 §5.3 与 [`.opencode/rules/architecture.md`](../.opencode/rules/architecture.md) §1 |
 | Rust 服务 | `services/qinglink-service` | Cargo | `target\*\QingLinkService.exe` | sidecar：签名后进 `apps/desktop/assets/input/`，由桌面端内嵌安装；该副本是构建产物，**不入库** |
-| Rust 桌面端 | `apps/desktop` | Cargo + `build.rs` | `target\*\QingLink.exe` | 内嵌 web 产物、服务 exe 与自更新执行器；**不依赖** `qinglink-server` |
-| Vue 前端 | `apps/desktop/web-ui` | npm / Vite | `apps/desktop/web-ui/dist` | **没有独立交付物**，被 `build.rs` 内嵌；`dist/` 不入库 |
+| Rust 桌面端 | `apps/desktop` | Cargo + `build.rs` | `target\*\QingLink.exe` | 内嵌 nsh 面板产物、服务 exe 与自更新执行器；**不依赖** `qinglink-server` |
+| nsh 面板 | `apps/desktop/nsh-panel` | nsh CLI 0.10 | `dist/bundle.js` + `dist/capabilities.json` | 标准 NSH TSX 项目；产物入库，由 `build.rs` 用 `include_str!` 嵌入 exe |
 | Flutter | `apps/mobile` | Flutter | `apps/mobile/build/**` | android / ios 是交付目标；`windows/` 仅本地调试 |
 
 **构建编排的位置。** 跨语言编排全部在 [`apps/desktop/build.rs`](../apps/desktop/build.rs)：
-它相当于 Tauri 的 `tauri.conf.json` 加 CLI——`web-ui/dist` 缺失或过旧时自动构建前端并内嵌，
-服务二进制按约定从 `apps/desktop/assets/input/` 或 `target/{debug,release}/` 取用（前者是构建
-产物，不入库，见上表）；
-两者都可能打 `cargo:warning` 提醒内嵌内容已经过期。**因此本项目不设脚手架脚本**，
-构建、运行、校验、发布一律用语言原生命令，规则见 [`AGENTS.md`](../AGENTS.md) §7。
+它把预先编译好的 nsh 面板产物嵌进 exe，服务二进制按约定从
+`apps/desktop/assets/input/` 或 `target/{debug,release}/` 取用（前者是构建产物，不入库，见上表）。
+服务资源比源码旧时会打 `cargo:warning`。**因此本项目不设脚手架脚本**，构建、运行、校验、
+发布一律用语言原生命令，规则见 [`AGENTS.md`](../AGENTS.md) §7。
 
 ---
 
@@ -503,16 +557,12 @@ QingLink.exe --check-service     # 单独探一次服务命名管道
 | `tray_registration.blocked_reason` | 非空 = 重试无法修复，字段内容就是处理办法 |
 | `tray_registration.detail` | 人类可读的注册结论；从未尝试注册时为"尚未注册" |
 | `log_dir_writable` | 日志目录是否可写 |
-| `web_interface.placeholder` | `true` 表示前端没构建，正在提供占位页 |
+| `panel.mode` | 固定为 `nsh`；桌面端没有浏览器 UI |
 | `service.*` | 安装/运行/哈希比对与 `network_ready`（回环健康协议） |
 
 **完整性级别是"进程实际跑在哪一级"的唯一权威答案。** 启动日志与这份报告都会打印它；
 终端是 medium 不代表它启动的子进程是 medium（子进程继承父令牌，low 进程无法创建 medium
 子进程），所以排查时以这两个字段为准，而不是以终端或任务管理器为准。
-
-同一份托盘报告也出现在 `GET /api/admin/v1/overview` 的 `tray` 字段，仪表盘的
-"安全输入服务体检"卡片会直接展示它——包括"注册被拒绝"的原因，所以不必装命令行也能
-看到图标为什么不见了。
 
 `--check-service` 回答另一个问题：管理管道是否可连。它打印 `probe.ok`、
 `probe.code`、完整错误链，以及服务安装状态，因此"服务在运行但管道被环境拒绝"
@@ -520,42 +570,37 @@ QingLink.exe --check-service     # 单独探一次服务命名管道
 
 ### 6.3 菜单
 
-严格四项，其余管理功能都在 Web 界面里：
+五项入口，其余管理功能都在 nsh 窗口里：
 
 | 菜单项 | 行为 |
 | --- | --- |
-| 打开 QingLink | 用默认浏览器打开 `http://127.0.0.1:3722` |
+| 打开手柄面板 | 唤起 nsh 手柄面板（与 Xbox 键相同） |
+| 打开管理窗口 | 打开完整管理窗口；已打开时置前并聚焦 |
 | 重启服务 | 提权重启 `QingLinkService`，结果通过 install-state 事件回流 |
 | 保持唤醒 | 勾选项，经桌面管理 IPC 的 `set_keep_awake` 切换服务进程的开关；勾选状态按管理快照同步 |
 | 退出 | 退出桌面端（并请求服务停止，见 6.4） |
 
-托盘/管理界面设置页与移动端控制中心的「保持唤醒」是**同一个开关**：由
-`QingLinkService` 进程用一条常驻线程持有 `SetThreadExecutionState`（系统 + 显示器），
-状态持久化在服务库 `settings.power.keep_awake` 并在服务启动时恢复。桌面端不再
-自己调用该系统 API：设置页与托盘经 `set_keep_awake` 命令写入，按管理快照的
-`keep_awake` 字段（推 `ServiceEvent::KeepAwake`）跟随状态变化，因此手机端切换后
-PC 端也会同步。旧服务没有该能力位时，桌面端开关判为不支持。
+托盘菜单与移动端控制中心的「保持唤醒」是**同一个开关**：由 `QingLinkService` 进程
+用一条常驻线程持有 `SetThreadExecutionState`（系统 + 显示器），状态持久化在服务库
+`settings.power.keep_awake` 并在服务启动时恢复。桌面端不再自己调用该系统 API：
+托盘经 `set_keep_awake` 命令写入，按管理快照的 `keep_awake` 字段跟随状态变化，
+因此手机端切换后 PC 端也会同步。旧服务没有该能力位时，桌面端开关判为不支持。
 
-左键单击等同于"打开 QingLink"：左键 `WM_LBUTTONUP` 直接打开界面，右键才
-`TrackPopupMenu`（菜单从不挂在左键上）。
+左键单击直接打开**管理窗口**（`TrayAction::OpenAdmin`）：左键 `WM_LBUTTONUP` 不再走
+`OpenUi`，右键才 `TrackPopupMenu`（菜单从不挂在左键上）；管理窗口已打开时再次左键只做
+`focus_existing()`（恢复显示并置前聚焦），不重建窗口。
 
 菜单句柄由 `TrayMenu` 持有并在 `Drop` 时 `DestroyMenu`；命令 id 从 1 开始，因为
 `TrackPopupMenu` 用 0 表示"用户取消了菜单"——用 0 做 id 会让每次取消都像点了第一项。
 
 ### 6.4 退出语义
 
-- **退出**：通知浏览器 → 等 400ms 让 HTTP 响应发出 → 请求服务停止。
-- **重启**：通知浏览器 → 等 400ms → 拉起新实例（`--restart-parent <pid>`）→ 退出。
+- **退出**：停 IPC worker → 释放服务租约（请求服务停止）→ 关数据库 → flush 日志。
+- **托盘「重启服务」**：只提权重启 `QingLinkService`，不替换桌面端进程；桌面端继续持有托盘与面板。
 
-先回包再退出是刻意的：退出是由 API 调用触发的，那个响应必须先离开 socket。
-等待窗口见 `exit.rs` 的 `RESPONSE_FLUSH`。
-
-重启有个句柄细节：tokio/mio 在 Windows 上用 Winsock 的 `socket()` 建监听套接字，这个句柄是
-**可继承**的，而 `CreateProcess`（`--restart-parent` 的替换实例，以及浏览器、提权助手）默认会
-复制可继承句柄。替换实例一旦继承旧监听套接字，端口就由它自己继续占着，它自己的 `bind` 会以
-`WSAEADDRINUSE` 失败——`netstat` 里那条 `LISTEN` 还挂在**已死**的父进程 PID 上，直到子进程退出
-才消失，现象就是「重启桌面端之后应用再也没起来」。`web::bind` 因此在绑定成功后显式清掉
-`HANDLE_FLAG_INHERIT`（`make_listener_non_inheritable`），并保留一个约 3 秒的重试窗口兜底。
+桌面端不再监听 HTTP，因此没有"先回包再退出"的等待窗口。自更新则由新 exe 副本以
+`--self-update` 在启动早期执行：等旧进程退出 → 覆盖目标 → 提权重登记服务信任 → 拉起新进程。
+这整个流程在装配托盘之前完成，不会占用单实例，也不会启动服务租约。
 
 ---
 
@@ -566,8 +611,7 @@ PC 端也会同步。旧服务没有该能力位时，桌面端开关判为不�
 ```text
 tracing::info!(..)
       │
-      ├─► LogCollector ──┬─► LogBuffer（5000 条，回答"刚刚发生了什么"，无 IO）
-      │                   └─► broadcast（WebSocket 实时订阅）
+      ├─► LogCollector ──────► LogBuffer（5000 条，排障时查"刚刚发生了什么"）
       ├─► fmt layer ────────► 按天轮转的文本文件（历史，长期保留）
       └─► fmt layer ────────► stderr（开发终端；GUI 子系统里写失败也不影响任何东西）
 ```
@@ -586,22 +630,13 @@ id 当主键 + `INSERT OR REPLACE` 时，每次重启都会覆盖上一会话的
 最后一次运行。改成文本文件后，这两类问题都不存在：文件是操作系统保证的追加写，人能直接
 读，进程崩了也在。
 
-两个内存 sink 仍可独立失效：
-
-- 订阅者太慢 → `broadcast` 容量 1024，溢出以 `RecvError::Lagged(n)` 精确报告
-  丢了 n 条，而不是拖慢发日志的线程。
-- buffer 满 → 丢最旧的，界面翻页的 `total` 因此是"内存里还有多少条"。
+内存 buffer 满时丢最旧的，不影响文件 sink。磁盘侧不设闸：文本文件按天轮转，保留由
+使用者自己清理（这是刻意的——日志的价值在于"事情发生之后还能查到"）。
 
 ### 7.2 背压链路
 
-日志是唯一可能无限增长的数据流，有两道闸：
-
-1. **内存侧**：ring buffer 固定 5000 条，最旧的被覆盖；`/logs` 的 `total` 就是它。
-2. **推送侧**：`pump_logs` 每 200ms 合并一帧，单帧最多 200 条，超出部分计数后
-   通过 `logs/dropped` 事件告知界面。
-
-磁盘侧不设闸：文本文件按天轮转，保留由使用者自己清理（这是刻意的——日志的价值在于
-"事情发生之后还能查到"）。
+只有内存 buffer 这一道闸：固定 5000 条，最旧的被覆盖。没有 WebSocket 推送，也就没有
+200ms 合帧与 `logs/dropped` 事件；nsh 面板的 `log_error` 只是把前端异常写进同一条日志链。
 
 ### 7.3 为什么磁盘日志不会拖慢启动
 
@@ -611,107 +646,169 @@ id 当主键 + `INSERT OR REPLACE` 时，每次重启都会覆盖上一会话的
 
 ### 7.4 查询
 
-`/logs` 只查内存缓冲，按**写入顺序倒序**——实现是 `entries.iter().rev()`，顺序由
+排障查询只看内存缓冲，按**写入顺序倒序**——实现是 `entries.iter().rev()`，顺序由
 进程内单调递增的 `id` 决定，而不是按 `timestamp_ms` 排序（同毫秒内的多条记录因此
 仍按写入次序稳定排列）。`level` 过滤用**显式成员判断**而不是字符串比较——按字典序
-`"ERROR" < "INFO"`，直接比较会把严重度顺序弄反。更早的记录用 `/logs/download` 取文本文件。
+`"ERROR" < "INFO"`，直接比较会把严重度顺序弄反。更早的记录直接读按天轮转的文本文件。
 
 ### 7.5 级别热切换
 
 `EnvFilter` 通过 `reload` 句柄在运行时切换，两个位置都由**同一段展开逻辑**生成：
 `debug` ↔ `info` 都经 `env_directive()` 变成 `QingLink=<级别>,qinglink=<级别>`，
-所以启动默认与界面切换不可能各说各话。裸级别名（如 `QINGLINK_LOG_LEVEL=debug`）必须展开
+所以启动默认与后续热切换不可能各说各话。裸级别名（如 `QINGLINK_LOG_LEVEL=debug`）必须展开
 成大小写两个前缀：`EnvFilter` 的目标匹配区分大小写，而本程序的目标是 `QingLink`、
 依赖是 `qinglink_*`，只写一个会把自己所有日志丢掉。
 
 ---
 
-## 8. Web 子系统
+## 8. nsh 面板子系统
 
-### 8.1 请求路径
+桌面端没有 HTTP 服务、没有浏览器 UI，也不监听任何 TCP 管理端口。可见界面是两扇 nsh 窗口：
+按 Xbox 键唤起的**手柄快捷面板**（`nsh_panel.rs`）与托盘左键（或右键菜单「打开管理窗口」）
+打开的**完整管理窗口**（`nsh_admin.rs`）。两者共用同一份 bundle 与 host handler，通过
+`host.params.mode`（`quick` / `admin`）分发到不同 TSX 组件；管理窗口是普通可最小化窗口，
+不抢手柄面板，也不进手柄面板的抽屉动画。配对弹窗只是入口与补充。
+
+### 8.1 标准 NSH 项目结构
+
+`apps/desktop/nsh-panel/` 是一个标准 TSX 项目：
 
 ```text
-/api/admin/v1/*      REST（见 web-api.md）
-/api/admin/v1/events WebSocket 事件
-/                    内嵌 SPA 外壳
-/assets/*            带内容哈希的内嵌资源（长缓存）
-其他非 /api/ 路径     同样返回 SPA 外壳
-其他 /api/ 路径      JSON 404（绝不返回 HTML）
+nsh-panel/
+├── nsh.json          name / id / version / build / nsh 版本约束 / capabilities.host
+├── App.tsx           入口：按 host.params.mode 分发 QuickPanel / AdminApp
+├── App.test.tsx      历史测试（断言旧版单一面板文案；既有文件保留，不作为当前 UI 判据）
+├── tsconfig.json     继承 ./.nsh/tsconfig.json
+├── .gitignore        忽略 .nsh/ 与 target/
+├── src/
+│   ├── types.ts      DTO（含音频输出 / 显示器与模式）、分组标签、配色常量与导航间隔
+│   ├── ui.tsx        快捷面板无状态 UI 组件（Header / TabBar / Row / ActionRow / SectionTitle / Footer / KeyHints）
+│   ├── quick.tsx     手柄快捷面板渲染层（游戏 / 窗口 / 进程 / 管理四页）
+│   ├── quick_state.ts  快捷面板信号、host 事件与确认动作（含输出通道 / 分辨率分组）
+│   ├── admin.tsx     完整管理窗口骨架：侧边导航、顶栏与概览 / 设置 / 诊断三页
+│   ├── admin_state.ts  管理窗口信号、分页加载、图标拉取与 action 调用
+│   ├── admin_ui.tsx  管理窗口基础组件（Badge / Button / Card / StatCard / DataRow / ToggleRow / AppGlyph 等）
+│   ├── admin_apps.tsx  应用页：分类 / 搜索 / 添加路径 / 详情编辑 / 图标候选
+│   └── admin_panels.tsx 设备页与日志页
+└── dist/             nsh build 产物：bundle.js、bundle.nshc、capabilities.json、app.json
 ```
 
-最后一条很重要：把 HTML 返回给一个拼错的 API 调用，会让客户端的
-`response.json()` 抛异常，从而掩盖真正的问题。
+`.nsh/` 由 nsh CLI 生成，不编辑也不提交。面板不依赖 `node_modules`；需要改 TSX 时安装
+nsh 0.10 CLI，执行 `nsh check apps/desktop/nsh-panel` 与
+`nsh build apps/desktop/nsh-panel -o apps/desktop/nsh-panel/dist`。`dist/` **入库**，因为
+桌面端构建期用 `include_str!` 直接嵌入，不重新跑 nsh CLI。
 
-### 8.2 只监听回环
+### 8.2 能力声明与嵌入
 
-服务绑定 `127.0.0.1`。它**有意不做认证**，因为它代理的那条命名管道本身已经由
-服务端做了桌面身份授权。绑到可路由地址等于把这份授权交给整个网络。
+`nsh.json` 的 `capabilities.host` 列出面板可调用的每个 host 函数；`dist/capabilities.json`
+由 nsh CLI 同步生成。`Bundle::source()` 不会自动读取磁盘上的 capabilities，必须在加载时
+显式传入：
 
-### 8.3 路由构建时机
+```rust
+let bundle = Bundle::source(PANEL_BUNDLE.to_owned())
+    .with_capabilities_json(Some(PANEL_CAPABILITIES))
+    .map_err(anyhow::Error::msg)?;
+view.load(bundle.into());
+```
 
-`run_on_thread` 在**调用线程**先构建 Router，再启动 worker 线程。原因是踩过的：
-路由字符串写错会让 worker 线程 panic，而那时 `ready` 信号可能已经发出，于是
-进程看起来健康、端口却没人监听。现在路由配置错误是启动期的硬失败。
+漏掉这一步，所有 `host.call` 都会被 nsh 以 `ERR_ACCESS_DENIED` 拦截，表现为界面黄字。
+新增 host 函数必须同时改 `nsh.json`、重新 build、重新编译 exe；三者缺一不可。
 
-（相关坑：axum 0.7 的 catch-all 写法是 `/*name`，`{*name}` 是 0.8 的语法，
-在这里会 panic。）
+### 8.3 数据流与应答
 
-### 8.4 前端如何进入二进制
+首屏参数由 `HostChannel.set_params` 注入本地窗口列表；游戏、进程与服务状态由面板打开后的
+后台任务拉取，经 `channel.send` 推给 TSX。所有 `host.call` 都必须在 Rust 侧 `resolve` 或
+`reject`，否则 TSX 侧会报 `the embedding app did not answer`。
 
-`build.rs` 扫描 `apps/desktop/web-ui/dist`，生成
-`$OUT_DIR/web_assets.rs`（每个文件的 `include_bytes!` + 路径 → (MIME, bytes)
-查表）。于是：
+面板前端捕获到的异常经 `log_error` 回传桌面端日志，避免错误只停在界面上。图标统一由
+`nsh_panel/icon.rs` 的 `icon_data_url` 转成 `data:` URL 后随列表返回，前端不做文件读取：
+游戏列表图标走与手机端相同的 `GetAppIcon` 链路（管理窗口经 `admin_app_icons` 批量拉取，
+复用 `games::fetch_icon`），管理窗口应用列表与快捷面板拿到的是同一份后端图标；ICO 容器
+（魔数 `00 00 01 00`）经 `base64_image_to_icon_base64` 解码转成 PNG，失败时保留
+`data:image/x-icon` 兜底。缓存按游戏 id 与 `icon_updated_at`、窗口/进程按 exe 路径进行。
 
-- 拷贝单个 exe 就能提供完整界面，不需要附带目录；
-- 前端缺失但 Node 可用 → 构建期自动 `npm install && npm run build`；
-- 两者都不满足 → 内嵌一个说明性的占位页并打 `cargo:warning`，
-  **不让后端构建失败**。
+`nsh.json` 当前声明的 host 能力共 29 项：基础面板与系统动作、`admin_snapshot` / `admin_apps` /
+`admin_app_icons` / `admin_icon_candidates` / `admin_devices` / `admin_logs` / `admin_action`，
+以及媒体控制 `get_audio_outputs` / `cycle_audio_output` / `get_displays` / `cycle_display_mode`。
 
-后端**不依赖前端的资源命名约定**：`/assets/**` 走长缓存，其他被内嵌的路径由
-fallback 返回并带 1 小时缓存，`index.html` 与未知路径返回外壳。
+**图标载荷预算与服务端一致**：规范化与协议共用 `MAX_ICON_BYTES = 40 KiB`（解码后；base64
+约 53 KiB）。桌面管理 IPC 的单帧是 64 KiB（按序列化 JSON 计），旧预算 128 KiB 的载荷
+编码后约 174 KiB，永远写不出单帧，服务端只能以“pipe JSON payload exceeds 64 KiB”失败。
+规范化按 128 → 96 → 72 → 64 依次降边长重新编码直到装入预算；`GetAppIcon` 读到存量超预算
+图标时不再原样返回，而是回退重解析并写回数据库与缓存，保证所有客户端拿到的图标都能
+装进一帧。
 
-### 8.5 主题（浅色默认 / 深色 / 跟随系统）
+### 8.4 手柄快捷面板：外观与交互
 
-**默认是浅色**：未持久化偏好时不跟随系统，否则系统处于深色模式的机器永远看不到浅色
-主题。颜色令牌成对定义在 `styles/light.css` 与 `styles/dark.css`，选择器是
-`[data-theme='light']` / `[data-theme='dark']`；几何与排版在 `styles/tokens.css`，
-与主题无关的重置与基础排版在 `styles/base.css`。
-`--shadow-card` 这类分层令牌在深色下取 `none`：浅色底上白卡片必须靠"边框 + 极浅阴影"
-与页面底分开，深色底本身就有足够的亮度差。
+快捷面板是屏幕右侧抽屉：896px 宽、占满屏高，浅色简约风，`WS_EX_TOOLWINDOW` 不进任务栏、
+`AnimateWindow` 负责滑入/滑出。四个页签（游戏 / 窗口 / 进程 / 管理）由 `Header` + `TabBar`
+承载，页签可直接点击切换。前三个页签是列表操作：启动 / 结束游戏、切换 / 关闭窗口、结束进程；
+进程页按「应用 / 后台进程 / Windows 进程」分组，Y 键切换用户 / 全部进程。管理页按
+「电源 / 音量与输出 / 显示 / 服务」分组列出动作：让电脑睡眠、音量减小 / 增大 / 静音、
+**切换输出通道**、**切换分辨率**、修复服务 / 重新授权。底部 `Footer` 是固定高度，避免打开
+瞬间文案位置跳动。
 
-浅色令牌有对比度基线（正文与次要文本 ≥4.5:1；语义色落在 soft 衬底上同样 ≥4.5:1；
-控件边界只需视觉可辨，键盘可辨识性由焦点光环保证），改色值时要重新核算：
-`--text-3` 用在 12px 小字上、`--warning` 会落在自己的 soft 衬底上，这两个最容易不达标。
+交互同时支持手柄、键盘与鼠标：
 
-视觉语言（圆角、控件高度、字号、字重、动效曲线、阴影）集中在 `tokens.css`，
-颜色只在两份主题文件里；**组件里既没有颜色字面量，也不写死这些尺寸**，
-所以"换一套气质"是改令牌而不是改组件。
+- **手柄**：主循环每拍（`nsh_panel::tick`）读共享 XInput 缓存并转成语义事件：LB/RB 切页签、
+  方向键移动自绘光标、A 确认、B 返回 / 关窗口、Xbox 键关闭、Y 切进程筛选。所有按钮只认
+  物理上升沿，`previous` 初次采样含当前键态；Guide 键锁存到物理松开，`clear_pending()`
+  排空积压事件，避免“关闭后立刻重新打开”。
+- **键盘**：`nsh_panel/keyboard.rs` 在同一个 `tick` 里用 `GetAsyncKeyState` 轮询方向键 / Tab /
+  Enter / Esc / Y 的上升沿，映射为与手柄同一套 `nav` / `confirm` / `back` /
+  `toggle_filter` 事件；建窗时 `keyboard::reset()` 以当前按下键为基线，不从历史按键触发。
+- **鼠标**：`Row`、`TabBar`、`Header` 关闭按钮与 `ActionRow` 均可直接点击，点击即执行
+  对应确认 / 切页 / 关闭动作。
 
-主题状态只有一处：`<html data-theme>`。写它的人有两个——`index.html` 里的一段内联脚本
-（在样式表解析前执行，避免首屏闪另一套主题）与 `stores/theme.ts`（挂载后接管，并写入
-`localStorage['qinglink.theme']`）。两者读同一个键名、也用同一个默认值，改名或改默认值
-要同时改。
+媒体控制由 `nsh_panel/media.rs` 的 host handler 实现：`get_audio_outputs` / `get_displays`
+主动推送当前输出通道与显示器模式快照；`cycle_audio_output` 在枚举到的输出设备中把
+默认设备切到下一个并重新读取；`cycle_display_mode` 在主显示器 `modes` 列表里切到当前
+分辨率 / 刷新率的下一项，150ms 后重新读取并推送结果。两者均调用
+`qinglink_windows::platform_windows` 的实现并向前端推送 `message` 提示。
 
-为什么偏好不进后端设置：管理界面是浏览器页面，主题是它的显示属性，服务端没有理由知道；
-而且走接口意味着首帧要等一个请求，闪屏无法避免。
+### 8.5 完整管理窗口
 
-### 8.6 事件泵
+托盘左键单击（或右键菜单「打开管理窗口」）调用 `nsh_admin::show()`，在主线程创建普通
+`WS_OVERLAPPEDWINDOW | WS_EX_APPWINDOW` 窗口（80% 屏宽高、最小 1040×720、居中、可最小化），
+复用同一 bundle 但注入 `mode = "admin"`。窗口已存在时 `show()` 不重建，改为
+`focus_existing()`：恢复显示、`AllowSetForegroundWindow` + `SetForegroundWindow` 并把
+焦点交给子 `AppView` 窗口。
 
-- `pump_service_events`：把服务的 `ServiceEvent` 转成 `ServerEvent`。客户端落后
-  时直接推送**当前状态**而不是错过的增量。服务连接状态发生跳变时，还会顺带重探一次
-  安全输入服务体检结果（SCM 视角只有这里会提醒，且不应该进入 2Hz 的轮询路径）。
-- `pump_logs`：见 7.2。
+界面采用左侧 200px 导航（带图标的六个分区）加右侧滚动内容区：概览 / 应用 / 设备 / 日志 /
+设置 / 诊断。概览展示服务与链路状态、目录统计、待配对卡片、安装与修复；应用页支持
+「游戏 / 应用」分类筛选、搜索、添加应用路径、重命名、隐藏、常用、置顶、刷新图标、
+从候选图标（`ListAppIcons`，含 ICO 文件）中指定、启动与删除；设备页展示已配对设备并支持
+撤销与取消配对，待确认配对显示 PIN；日志页支持搜索、查询与清空内存日志。设置页的
+开机自启（注册表）、保持唤醒（服务进程）、调试日志（持久化偏好）与诊断页的修复服务 /
+重启服务、安装状态均通过 `admin_bridge.rs` 的 host handler 完成：
 
-服务的 500ms `GetSnapshot` 轮询不只用于"连接是否还在"：它对比整份快照，把
-**暂停 / 网络就绪 / 地址 / 错误**的变化、**有效设备数**的变化、**每类扫描完成时间戳**
-的变化分别转成 `service/status`、`devices/changed`、`apps/catalog_changed(scan_finished)`。
-管道是严格请求/响应，没有服务→桌面端的推送通道，所以这是让后台扫描完成、设备增删、
-服务状态变化到达浏览器的唯一低成本通道——新增"变化才有"的状态时请沿用这个模式，
-不要让浏览器去轮询。
+`admin_snapshot` / `admin_apps` / `admin_app_icons` / `admin_icon_candidates` /
+`admin_devices` / `admin_logs` / `admin_action`。`admin_action` 把具体动作转交
+`nsh_panel/admin_actions.rs` 的 `run_action`；`admin_app_icons` 按
+`{id, has_icon, icon_updated_at}` 取最多 100 条有图标的条目，用 6 个线程并发调用
+`games::fetch_icon` 返回 `icons` 映射（原串行实现单条最多 2 秒，叠起来超过前端 15 秒
+超时，整页被判失败）；`admin_apps` 与 `admin_logs` 均参数化支持分页与过滤。所有
+`admin_*` handler 都在 `spawn_task` 的后台线程执行，panic 时记日志并 `reject`，不让
+前端 Promise 悬挂。
 
-`ServerEvent` 与 `ServiceEvent` 都**手工实现 `Debug`**，因为它们含有
-`PendingPairing`。那个类型刻意不实现 `Debug`，为的是 PIN 不可能被日志打出来。
-新增携带敏感字段的事件类型时请沿用这个做法。
+`admin_snapshot` 对服务端只做短超时读取并降级：`GetSnapshot` / `GetCatalogStats`
+失败时对应字段为 `null`、原因写入 `remote_error`，本机设置、安装状态与日志统计照常
+返回，窗口不会停在“正在读取服务状态…”。界面侧概览 / 应用 / 设备 / 日志 / 设置 /
+诊断各页在首次加载失败时展示 `LoadState` 错误态，已有内容加载失败时展示 `ErrorBanner`，
+两者都提供“重新读取”和“修复服务 / 重新授权”按钮（`admin_action("repair")`）；因此
+服务未授权、旧版或离线时都能在窗口内直接触发修复，而不是只显示空页。
+
+窗口过程处理 `WM_CLOSE`（请求关闭并复位状态）与 `WM_SIZE`（把子 `AppView` 窗口同步到
+客户区尺寸）。创建显示后立即 `SetFocus(Some(view.hwnd()))`，修复默认焦点落在宿主顶层窗口
+导致无法键入的问题；`nsh_admin::is_open()` 供托盘判断，`request_exit()` 供面板「退出桌面端」
+真正结束进程（`show()` 返回后由主循环读取 `take_exit_requested()` 决定退出）。
+
+### 8.6 服务版本兼容模式
+
+桌面端与服务 IPC 版本不同时不再阻断连接：`envelope.rs` 的 `exchange()` 记告警后按兼容模式
+继续，旧服务缺 `capabilities` 时用 `legacy_capabilities()` 兜底；`ServiceLinkState::ProtocolMismatch`
+只表示"版本不同、可用能力受限"，`ServiceStatus.version_mismatch` 供界面提示升级。服务租约
+心跳同样按兼容模式继续，命令级失败由服务端 `UNKNOWN_COMMAND` 单独拒绝——支持的功能照常可用。
 
 ---
 
@@ -733,9 +830,10 @@ fallback 返回并带 1 小时缓存，`index.html` 与未知路径返回外壳�
 → Preferences 读取 → 应用调试日志级别（保持唤醒不再走偏好）
 → ServiceRuntime（IPC 线程）
 → 设置镜像（autostart 读注册表；保持唤醒初值 false，等管理快照同步）
-→ WebState 装配 + 路由构建 + Web 线程（端口占用则硬失败）
-→ 托盘创建（NIM_ADD 被拒后：可恢复则定时重试，完整性级别不匹配则立刻报错并打开浏览器兜底）
-→ 配对提示窗口创建（失败只降级为"配对码仅在管理界面显示"，不影响启动）
+→ 桌面状态装配（设置镜像 + 安全输入安装状态；消费自更新结果文件）
+→ 托盘创建（NIM_ADD 被拒后：可恢复则定时重试，完整性级别不匹配则立刻报错并提示按 Xbox 键）
+→ 配对提示窗口创建（失败则记录警告，桌面端没有 PIN 展示入口）
+→ 手柄 Xbox 键监听启动（失败只降级为"快捷键不可用"，不影响启动）
 → 服务租约线程（准备服务并开始心跳，不提权；管道被环境拒绝时明确说明原因）
 → 主循环
 ```
@@ -745,7 +843,7 @@ fallback 返回并带 1 小时缓存，`index.html` 与未知路径返回外壳�
 同理见 `exit.rs`。改顺序必须同时改这里和代码。
 
 注意顺序：**日志在数据库之前**（这样后面任何一步失败都还有 stderr 可看）；
-**单实例在数据库 / 服务 / Web 之前**（第二次启动只通知持有者并退出，不做任何初始化）；
+**单实例在数据库 / 服务 / 托盘之前**（第二次启动只通知持有者并退出，不做任何初始化）；
 **会话检查也排在数据库之前**，不受支持的会话不必先打开数据库。
 
 设 `QINGLINK_STARTUP_TRACE=1` 时每个阶段都会往 stderr 打一条带耗时的面包屑，
@@ -765,10 +863,10 @@ fallback 返回并带 1 小时缓存，`index.html` 与未知路径返回外壳�
 [qinglink-startup] +  0.079s pid=12345 preferences loaded
 [qinglink-startup] +  0.081s pid=12345 service transport started
 [qinglink-startup] +  0.082s pid=12345 install state probing started
-[qinglink-startup] +  0.084s pid=12345 web state assembled
-[qinglink-startup] +  0.126s pid=12345 web listener reporting ready
+[qinglink-startup] +  0.084s pid=12345 desktop state assembled
 [qinglink-startup] +  0.128s pid=12345 tray registration attempted
 [qinglink-startup] +  0.128s pid=12345 pairing prompt created
+[qinglink-startup] +  0.128s pid=12345 gamepad watcher started
 [qinglink-startup] +  0.129s pid=12345 service lease thread started
 [qinglink-startup] +  0.129s pid=12345 entering the main loop
 ```
@@ -776,31 +874,31 @@ fallback 返回并带 1 小时缓存，`index.html` 与未知路径返回外壳�
 `--restart-parent`、`--check-service`、`--self-check` 与提权辅助进程会各插入一条
 自己的面包屑（`restart parent exited` / `running the service probe` /
 `running the self check` / `helper command dispatched`），所以实测条数可能多于 17。
+手柄监听或配对弹窗创建失败时不产出对应面包屑，因此实测条数也可能少于 17。
 
 ### 9.2 重命名一个应用
 
 ```text
-浏览器 POST /apps/rename {id, name}
-→ api/catalog/entries.rs 校验（≤128 字符、无控制字符；**空名合法**，表示恢复原名）
-→ ServiceClient.call(RenameApp) → IPC 线程 → 管道 → 服务
+移动端 WS rename_app {id, name}
+→ 服务端校验（≤128 字符、无控制字符；空名表示恢复原名）
 → 服务写 display_name → reload_visible_catalog → 广播 LauncherCatalogReady
 → 服务返回 {id, name, renamed}
-→ 桌面端 publish(CatalogChanged("rename"))
-→ 浏览器收到 apps/catalog_changed → 重新拉取当前页
-→ 同一台 PC 上的手机下一次拉取目录就看到新名字
+→ 手机收到 catalog_changed → 重新拉取当前页
+→ 桌面端面板下次打开时经 ServiceClient 拉取，看到同一份新名字
 ```
 
-注意最后两行：**桌面端不做乐观更新**，界面等服务端事实回流。
+桌面端面板不提供目录写入，只读服务事实；这保证手机与 PC 上的展示来自同一处数据。
 
 ### 9.3 触发扫描
 
 ```text
-POST /apps/scan {kind}
+移动端 WS scan_apps {kind}
 → 服务检查是否正在游戏（是则 CONFLICT）
 → 服务起后台线程扫描（scan_gate 串行化，避免两个扫描抢磁盘）
 → 立即返回 accepted
 → 扫描完成后 reload_visible_catalog + 广播
-→ 浏览器收到 catalog_changed(reason=scan_finished) → 刷新列表与统计
+→ 手机收到 catalog_changed(reason=scan_finished) → 刷新列表与统计
+→ 桌面端面板下一次拉取游戏列表时看到新条目
 ```
 
 ### 9.4 配对弹窗
@@ -818,7 +916,7 @@ POST /apps/scan {kind}
 窗口上的「取消配对」
 → WM_COMMAND → PromptEvent::CancelRequested
 → 主循环起 qinglink-pairing-cancel 线程 → ServiceClient::call_blocking(CancelPairing)
-→ 结论经 PromptEvent::CancelFinished 回到主循环 → Toast + 隐藏窗口
+→ 结论经 PromptEvent::CancelFinished 回到主循环 → 记录日志 + 隐藏窗口
 ```
 
 要点：
@@ -831,7 +929,7 @@ POST /apps/scan {kind}
   因此锁屏时既不会弹窗也不会有可用的配对码（与 §10 一致）。
 - **PIN 不进日志。** `PendingPairing` 没有 `Debug`，`PairingPrompt` 的手写 `Debug`
   只打印 `request_id`（与 §8.6 同一约定）。
-- 窗口创建失败不是启动失败：弹窗为 `None` 时配对码仍可在管理界面里看到。
+- 窗口创建失败不是启动失败，但桌面端没有第二处 PIN 展示入口，配对会按超时结束。
 
 ### 9.5 程序自更新
 
@@ -842,24 +940,20 @@ releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌
 桌面端只查 GitHub；移动端并发查 GitHub 与 Gitee（同 tag、同文件名，Gitee 流水线只做
 搬运），单渠道失败降级，版本相同优先可安装者、再优先 Gitee，下载与校验回到命中渠道。
 
-两端启动时各自动检查一次；手动检查入口随时可重复执行。发现新版本立即自动下载，
-安装始终手动。桌面端流程（Web API 见 `docs/web-api.md` §4.37 – §4.40）：
+桌面端没有自动检查、界面下载与状态推送：浏览器管理端删除后这些入口一并移除。当前桌面端
+只保留**替换执行器**——用户手动下载新 `QingLink.exe` 后，由新副本以 `--self-update` 启动
+独立进程完成替换：
 
-1. 自动检查或 `POST /update/check`：后台请求 GitHub API，发现新版本后进入 `available`，
-   通过 `system/update_state` 事件推送完整状态快照。三个完成分支（发现更新 / 已是最新 /
-   失败）都会推送，避免界面卡在 `checking`。
-2. 自动触发或 `POST /update/download`：先下载统一清单 `SHA256SUMS` 并解析，再下载
-   `QingLink.exe`，按清单里的期望哈希核对后落到 `%LOCALAPPDATA%\QingLink\updates\<版本>\`，
-   进入 `ready`。清单缺失、格式无效、缺条目或哈希不符都进入 `error`，绝不使用未校验文件。
-   REST 接口主要供校验失败后手动重试。
-3. `POST /update/install`：以下载目录里的**新 exe 副本**加 `--self-update` 启动独立进程，
-   然后请求主循环退出。新副本等旧进程结束 → 用自身覆盖目标 → **提权重跑"修复服务安装"**
-   → 拉起新进程。替换必须由另一个进程完成（Windows 无法覆盖运行中的 exe），执行器逻辑
-   已编译进桌面端本体，不再单独发布更新器 exe。提权重登记不可省：服务用
-   `trusted-desktop.json` 登记桌面端 SHA256，不重新登记新 exe 会被判定为未授权。UAC
-   弹窗由服务重新安装触发，需用户确认；用户取消时仍尝试拉起新进程，界面可再走
-   "修复服务"补登记。结果经 `--result` 文件回传：先写结果再拉起，新进程启动时消费该文件，
-   失败原因推送到更新状态。
+1. 新 exe 副本等旧进程退出 → 用自身覆盖目标路径。
+2. **提权重跑"修复服务安装"**，让服务重新登记桌面端 SHA256。服务用
+   `trusted-desktop.json` 记录身份，不重登记的新 exe 会被判定为未授权。
+3. 拉起新进程。替换必须由另一个进程完成（Windows 无法覆盖运行中的 exe），执行器逻辑
+   已编译进桌面端本体，不再单独发布更新器 exe。
+4. 结果经 `--result` 文件回传：先写结果再拉起，新进程在 `bootstrap` 阶段消费该文件，
+   失败原因写入日志。用户取消 UAC 时仍尝试拉起新进程，可再按 Xbox 键进入面板
+   「管理」页选择「修复服务 / 重新授权」补登记。
+
+`updater/` 里的 GitHub 查询、清单校验与下载模块仍保留为自更新工具链，但没有 UI 调用者。
 
 下载用 PowerShell `Invoke-WebRequest` 而非引入 HTTP client crate：本项目是纯 Windows
 程序，reqwest 会为 wasm 目标拖进用不到的依赖（web-sys 等），在受限网络下拉不下来；
@@ -880,13 +974,17 @@ APK 并校验后经 `PackageInstaller` 安装（`InstallChannel.kt`，需 `REQUE
 
 ## 10. 安全边界
 
-- 管理面（3722）只监听回环、无认证，安全性由"只有本机可访问"保证。
+- 桌面端不监听任何 HTTP 端口；唯一管理通道是授权命名管道，服务端核对桌面端映像路径与
+  SHA-256，哈希变化后需在面板「管理」页重新授权。
 - 业务数据（`qinglink.db`、`config\`）的 ACL 只给 SYSTEM 与管理员，普通用户进程无法
   绕过服务改写；`logs\` 子树额外给普通用户只读，那只是诊断文本，不含业务状态。
 - 管道请求由服务端做桌面身份校验（`authorization::desktop`，核对会话与令牌完整性）。
 - 配对 PIN 在桌面已锁屏时不下发（快照会清空 `pending_pairing`）。
-- 日志下载接口的文件名走白名单字符集，并再次校验解析后的路径仍在日志目录内。
-- IPC 响应帧有 64 KiB 上限，分页函数按字节收缩，防止一条超大记录撑爆帧。
+- nsh 面板的 `capabilities.host` 白名单决定它能调用哪些宿主函数；未声明的 `host.call`
+  由 nsh 运行时拦截，不靠前端自觉。
+- 桌面管理 IPC 响应帧有 64 KiB 上限（按序列化 JSON 计）：分页函数按字节收缩；图标载荷
+  统一受 `MAX_ICON_BYTES = 40 KiB`（解码后）预算约束，超预算时按 128 → 96 → 72 → 64
+  降边长重编码，存量超预算图标读取时回退重解析，防止一条记录撑爆帧或写入失败。
 
 ---
 
@@ -895,7 +993,11 @@ APK 并校验后经 `PackageInstaller` 安装（`InstallChannel.kt`，需 `REQUE
 写下来是为了避免后来者"顺手补上"：
 
 - **桌面端不直连业务数据库。** 没权限，也不该有。
-- **管理接口不做认证。** 回环 + 管道授权已经覆盖威胁模型；加一层会给人错误的
-  安全感，却挡不住本机上的其他进程。
-- **托盘不放"开机启动""暂停服务"。** 它们在 Web 设置页里；托盘只保留四项高频操作。
+- **桌面端不提供 HTTP 管理接口。** 浏览器管理端删除后只保留服务对外协议与两扇 nsh 窗口；
+  再加回回环 API 会重新引入一套需要维护的契约。
+- **托盘只保留五项高频入口。** 打开手柄面板、打开管理窗口、重启服务、保持唤醒、退出；
+  管理表格集中在管理窗口，手柄面板不放配置项。
+- **服务版本不同不再拒绝连接。** 按兼容模式继续，只提示升级；命令级能力缺失单独失败，
+  不再让整个管理链路不可用。
+- **面板不直接读写业务数据。** 它只发 host.call，由 Rust 侧经授权管道访问服务。
 - **日志目录不可写时不阻止启动。**

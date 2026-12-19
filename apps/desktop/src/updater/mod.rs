@@ -1,9 +1,11 @@
-//! 桌面端更新状态机。
+//! 桌面端更新器。
 //!
-//! 流程：`idle` →（`check`）→ `available` →（`download`）→ `downloading` → `ready`
-//! →（`install`）→ `installing` → 进程退出。任何一步失败进入 `error`，但保留可重试能力。
-//! 检查与下载都在后台线程进行，界面通过 `update_state` WebSocket 事件收敛状态；
-//! REST 只负责触发动作与读取当前快照。
+//! 自动检查与状态推送没有 UI 消费者；`self_update` 仍由 CLI 的
+//! `--self-update` 使用：新 exe 副本提权替换旧文件、重登记服务信任并拉起新进程。
+//! 保留其余模块作为自更新能力的组成部分，避免破坏该链路。
+
+// 检查/下载链路暂无 UI 消费者，但 CLI 自更新仍依赖同模块的下载与安装工具。
+#![allow(dead_code)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;

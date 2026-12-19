@@ -1,0 +1,245 @@
+/** 完整管理窗口的状态与 host 调用；渲染层在 admin.tsx / admin_*.tsx。 */
+import { host, signal } from "nsh";
+
+export type AdminSection = "overview" | "apps" | "devices" | "logs" | "settings" | "diagnostics";
+
+export const SECTIONS: AdminSection[] = [
+  "overview",
+  "apps",
+  "devices",
+  "logs",
+  "settings",
+  "diagnostics",
+];
+export const SECTION_LABEL: Record<AdminSection, string> = {
+  overview: "概览",
+  apps: "应用与游戏",
+  devices: "设备与配对",
+  logs: "日志",
+  settings: "设置",
+  diagnostics: "诊断",
+};
+export const SECTION_SUBTITLE: Record<AdminSection, string> = {
+  overview: "服务运行状态、目录统计与快捷维护",
+  apps: "管理本机游戏与应用：图标、名称、隐藏与增删",
+  devices: "已配对设备与等待确认的配对请求",
+  logs: "查询本机内存日志并清理",
+  settings: "开机自启、保持唤醒与调试日志",
+  diagnostics: "链路、服务安装与目录健康检查",
+};
+
+export const section = signal<AdminSection>("overview");
+export const snapshot = signal<any>(null);
+export const apps = signal<any>(null);
+export const devices = signal<any>(null);
+export const logs = signal<any>(null);
+export const message = signal("");
+/** 最近一次读取失败的原因；成功后清空，供各页空态展示。 */
+export const error = signal("");
+export const busy = signal(false);
+export const search = signal("");
+export const draft = signal("");
+export const selectedId = signal("");
+export const appKind = signal<"game" | "app">("game");
+export const addPath = signal("");
+export const addName = signal("");
+export const appIcons = signal<Record<string, string>>({});
+export const iconCandidates = signal<{ path: string; kind: string; size_bytes: number }[]>([]);
+export const selectedDeviceId = signal("");
+
+let initialized = false;
+let pending = 0;
+
+/** 后台 host.call 的通用超时：后端异常未应答时也要解除“处理中”并给出提示。 */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label}超时（${Math.round(ms / 1000)} 秒未响应）`));
+    }, ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (reason) => { clearTimeout(timer); reject(reason); },
+    );
+  });
+}
+
+export function initAdmin(): void {
+  if (initialized) return;
+  initialized = true;
+  // 首次加载推迟到渲染结束后的定时任务里：在渲染/effect 内同步写 signal 会被 nsh 判为
+  // "signal written in an effect" 并中断响应式更新链（页面会一直停在初始空态）。
+  setTimeout(() => { void reload(); }, 0);
+}
+
+/** 统一取出分页对象的 items（兼容数组与 `{ items }` 两种应答）。 */
+export function listItems(value: any): any[] {
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.items)) return value.items;
+  return [];
+}
+
+/** host.call：不主动清空提示；错误统一显示并写入桌面端日志。 */
+export async function invoke(name: string, data?: unknown, timeoutMs = 9000): Promise<unknown> {
+  pending += 1;
+  busy.update(() => true);
+  try {
+    const value = await withTimeout(host.call(name, data ?? null), timeoutMs, name);
+    error.update(() => "");
+    return value;
+  } catch (caught) {
+    const raw = caught instanceof Error ? caught.message : String(caught);
+    const text = `失败：${raw.replace(/^Error:\s*/, "")}`;
+    error.update(() => text);
+    message.update(() => text);
+    void host.call("log_error", { source: name, error: text }).catch(() => {});
+    return undefined;
+  } finally {
+    pending = Math.max(0, pending - 1);
+    if (pending === 0) busy.update(() => false);
+  }
+}
+
+/** 可能等待管理员授权的操作给足时间（UAC 确认 + 服务重装）。 */
+const LONG_ACTION_MS = 320000;
+
+export async function reload(): Promise<void> {
+  const current = section();
+  if (current === "overview" || current === "settings" || current === "diagnostics") {
+    const value = await invoke("admin_snapshot");
+    if (value) snapshot.update(() => value);
+    return;
+  }
+  if (current === "apps") {
+    const kind = appKind();
+    const value = await invoke("admin_apps", { kind, query: search() });
+    if (!value) return;
+    apps.update(() => value);
+    const iconItems = listItems(value)
+      .filter((item: any) => item && item.has_icon)
+      .map((item: any) => ({
+        id: item.id,
+        has_icon: item.has_icon,
+        icon_updated_at: item.icon_updated_at ?? null,
+      }));
+    if (iconItems.length === 0) return;
+    const response = await invoke("admin_app_icons", { items: iconItems }, 15000);
+    const icons = (response as any)?.icons;
+    if (icons && typeof icons === "object") {
+      appIcons.update((previous) => ({ ...previous, ...icons }));
+    }
+    return;
+  }
+  if (current === "devices") {
+    const value = await invoke("admin_devices", { offset: 0, limit: 100 });
+    if (value) devices.update(() => value);
+    return;
+  }
+  const value = await invoke("admin_logs", { offset: 0, limit: 150, search: search() });
+  if (value) logs.update(() => value);
+}
+
+/** 清掉上一条提示后重新加载当前页。 */
+export async function refresh(): Promise<void> {
+  message.update(() => "");
+  error.update(() => "");
+  await reload();
+}
+
+export async function action(name: string, data: Record<string, unknown> = {}): Promise<unknown> {
+  message.update(() => "");
+  error.update(() => "");
+  const long = name === "repair" || name === "restart_service";
+  const result = await invoke("admin_action", { action: name, ...data }, long ? LONG_ACTION_MS : 9000);
+  if (result === undefined) return undefined;
+  if (typeof result === "string" && result) message.update(() => result);
+  else message.update(() => "操作已完成");
+  await reload();
+  return result;
+}
+
+export function switchSection(next: AdminSection): void {
+  if (section() === next) return;
+  section.update(() => next);
+  message.update(() => "");
+  error.update(() => "");
+  iconCandidates.update(() => []);
+  void reload();
+}
+
+export function setAppKind(kind: "game" | "app"): void {
+  if (appKind() === kind) return;
+  appKind.update(() => kind);
+  selectedId.update(() => "");
+  draft.update(() => "");
+  iconCandidates.update(() => []);
+  message.update(() => "");
+  error.update(() => "");
+  void reload();
+}
+
+export function selectApp(item: any): void {
+  selectedId.update(() => item.id ?? "");
+  draft.update(() => item.name ?? "");
+  iconCandidates.update(() => []);
+}
+
+export async function addApp(): Promise<void> {
+  const path = addPath().trim();
+  if (!path) {
+    message.update(() => "请填写可执行文件路径");
+    return;
+  }
+  const result = await action("add_app", {
+    path,
+    name: addName().trim(),
+    kind: appKind(),
+  });
+  if (result !== undefined) {
+    addPath.update(() => "");
+    addName.update(() => "");
+  }
+}
+
+export async function loadIconCandidates(): Promise<void> {
+  const id = selectedId();
+  if (!id) return;
+  const value = await invoke("admin_icon_candidates", { id });
+  const candidates = (value as any)?.candidates;
+  iconCandidates.update(() => (Array.isArray(candidates) ? candidates : []));
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    message.update(() => "没有找到可选的图标候选");
+  }
+}
+
+export function stringify(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value || "—";
+  if (typeof value === "boolean") return value ? "是" : "否";
+  return JSON.stringify(value);
+}
+
+/** 服务链路状态的中文名。 */
+export function linkLabel(service: any): string {
+  if (!service) return "未读取";
+  if (service.connected) return "已连接";
+  switch (service.state) {
+    case "connecting":
+      return "连接中";
+    case "protocol_mismatch":
+      return "兼容模式（协议版本不同）";
+    case "unauthorized":
+      return "未授权（需修复服务）";
+    case "unreachable":
+      return "无法连接服务";
+    default:
+      return stringify(service.state);
+  }
+}
+
+/** 人类可读的字节数。 */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes)) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}

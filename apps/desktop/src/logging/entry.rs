@@ -4,8 +4,8 @@ use serde::Serialize;
 
 /// Severity of a captured record.
 ///
-/// Ordering is meaningful: `Trace < Debug < Info < Warn < Error`. The web API
-/// filters by "this level or higher", which is a `>=` on this enum.
+/// 顺序有语义：`Trace < Debug < Info < Warn < Error`。查询层按"此级别及以上"
+/// 过滤，等价于对这个枚举做 `>=` 比较。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum LogLevel {
@@ -28,7 +28,7 @@ impl LogLevel {
         }
     }
 
-    /// Parse a case-insensitive level name, as sent by the web client.
+    /// 解析大小写不敏感的级别名，供环境变量与排障输入使用。
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_uppercase().as_str() {
             "TRACE" => Some(Self::Trace),

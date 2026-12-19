@@ -1,7 +1,6 @@
 //! 托盘菜单，直接构建在 Win32 菜单 API 上。
 //!
-//! 菜单刻意保持简短，与产品规格一致：打开界面、重启服务、保持机器唤醒、退出。
-//! 其它一切都放在 Web 界面里，那里才是真正的管理面。
+//! 菜单刻意保持简短：打开手柄面板、打开完整管理窗口、重启服务、保持唤醒、退出。
 //!
 //! 命令 id 从 1 开始，因为 0 被 `TrackPopupMenu` 保留，表示"用户关闭了菜单"；
 //! id 为 0 会让每次关闭都看起来像点了第一项。
@@ -15,9 +14,10 @@ use windows::core::w;
 
 /// Ids handed to `AppendMenuW` and returned through `WM_COMMAND`.
 pub const OPEN_UI_ID: usize = 1;
-pub const RESTART_SERVICE_ID: usize = 2;
-pub const KEEP_AWAKE_ID: usize = 3;
-pub const EXIT_ID: usize = 4;
+pub const OPEN_ADMIN_ID: usize = 2;
+pub const RESTART_SERVICE_ID: usize = 3;
+pub const KEEP_AWAKE_ID: usize = 4;
+pub const EXIT_ID: usize = 5;
 
 /// Mask for the command id inside `WM_COMMAND`'s `wparam`.
 pub const MENU_ID_MASK: u32 = 0xffff;
@@ -28,8 +28,10 @@ const CHECKED: u32 = 0x0000_0008;
 /// A user action selected from the tray menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
-    /// Open the management interface in the default browser.
+    /// 唤起 nsh 手柄面板。
     OpenUi,
+    /// 打开完整 nsh 管理窗口。
+    OpenAdmin,
     /// Restart `QingLinkService`. Requires elevation, so it raises a UAC prompt.
     RestartService,
     /// Toggle the keep-awake (prevent sleep) state.
@@ -43,6 +45,7 @@ impl TrayAction {
     pub fn from_command_id(id: usize) -> Option<Self> {
         match id {
             OPEN_UI_ID => Some(Self::OpenUi),
+            OPEN_ADMIN_ID => Some(Self::OpenAdmin),
             RESTART_SERVICE_ID => Some(Self::RestartService),
             KEEP_AWAKE_ID => Some(Self::ToggleKeepAwake),
             EXIT_ID => Some(Self::Exit),
@@ -78,7 +81,8 @@ impl TrayMenu {
         // SAFETY: every call below appends one item to a live, owned menu and
         // passes a static, NUL-terminated label.
         unsafe {
-            append(menu, MF_STRING, OPEN_UI_ID, w!("打开 QingLink"))?;
+            append(menu, MF_STRING, OPEN_UI_ID, w!("打开手柄面板"))?;
+            append(menu, MF_STRING, OPEN_ADMIN_ID, w!("打开管理窗口"))?;
             append(menu, MF_SEPARATOR, 0, w!(""))?;
             append(menu, MF_STRING, RESTART_SERVICE_ID, w!("重启服务"))?;
             append(menu, MF_STRING, KEEP_AWAKE_ID, w!("保持唤醒"))?;
@@ -135,6 +139,10 @@ mod tests {
     #[test]
     fn command_ids_map_to_expected_actions() {
         assert_eq!(action_for(OPEN_UI_ID as u32), Some(TrayAction::OpenUi));
+        assert_eq!(
+            action_for(OPEN_ADMIN_ID as u32),
+            Some(TrayAction::OpenAdmin)
+        );
         assert_eq!(
             action_for(RESTART_SERVICE_ID as u32),
             Some(TrayAction::RestartService)

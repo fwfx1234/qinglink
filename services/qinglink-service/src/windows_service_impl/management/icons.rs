@@ -27,7 +27,13 @@ struct IconChoice {
 /// "时而有时而没有"。
 pub(super) fn get_app_icon(state: &AppState, id: &str) -> CommandResult {
     let entry = find_entry(state, id)?;
-    let icon_base64 = match entry.icon_base64.clone() {
+    // 存量图标可能来自旧预算（128 KiB）的提取器：超过当前帧预算的载荷不能直接
+    // 回传（单帧写不出去），按新预算重新解析并写回，避免该条目永久显示“无图标”。
+    let icon_base64 = match entry
+        .icon_base64
+        .clone()
+        .filter(|icon| icon_fits_budget(icon))
+    {
         Some(icon) => Some(icon),
         None => qinglink_server::server::icon_service::resolve_and_remember(
             state,

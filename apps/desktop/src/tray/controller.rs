@@ -227,7 +227,7 @@ impl TrayController {
         }
     }
 
-    /// Registration outcome, for display in the web interface.
+    /// 注册结果，供 `--self-check` 与日志使用。
     pub fn registration(&self) -> RegistrationReport {
         self.registration.clone()
     }

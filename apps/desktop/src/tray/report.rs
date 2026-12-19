@@ -2,8 +2,7 @@
 //!
 //! 这里只有数据模型与纯函数，不碰 shell：`blocked_reason` 只根据注册返回值与
 //! 两边的完整性级别给出结论，所以"哪些失败重试也没有用"可以在没有通知区域的
-//! 环境里单独判定。这些类型是 `--self-check`、Web 接口与 [`TrayController`]
-//! 共用的词汇表。
+//! 环境里单独判定。这些类型是 `--self-check` 与 [`TrayController`] 共用的词汇表。
 //!
 //! [`TrayController`]: super::TrayController
 
@@ -67,7 +66,7 @@ pub struct RegistrationReport {
     /// `None` means the failure — if any — is considered recoverable, so the retry
     /// timer keeps running.
     pub blocked_reason: Option<String>,
-    /// Human-readable outcome, suitable for display in the web interface.
+    /// 人类可读的注册结论，用于自检报告与日志。
     pub detail: String,
 }
 

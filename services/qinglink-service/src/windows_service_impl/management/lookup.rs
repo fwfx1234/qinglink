@@ -8,7 +8,7 @@
 use crate::windows_service_impl::management::record::CommandError;
 use qinglink_protocol::service_ipc::{CatalogApp, CatalogFlags};
 use qinglink_server::AppState;
-use qinglink_server::service::app_db::DbAppEntry;
+use qinglink_server::service::app_db::{DbAppEntry, DbAppSummary};
 
 pub(super) use qinglink_server::service::app_catalog::{
     app_id_for_path, default_app_name, normalize_path, sanitize_args,
@@ -29,7 +29,8 @@ pub(super) fn validate_app_path(path: &str) -> std::result::Result<String, Comma
 /// Resolve an admin row by its catalog id.
 ///
 /// The UI round-trips whatever `id` the list gave it, but a stale id whose
-/// executable moved is still resolvable by path, so accept both.
+/// executable moved is still resolvable by path, so accept both. 两条路都走
+/// 单行 SQL 查询（`find_app`），不再整表读取。
 pub(super) fn find_entry(
     state: &AppState,
     id: &str,
@@ -40,10 +41,8 @@ pub(super) fn find_entry(
     }
     let normalized = normalize_path(wanted);
     state
-        .admin_catalog()
+        .find_catalog_entry(wanted, &normalized)
         .map_err(CommandError::internal)?
-        .into_iter()
-        .find(|entry| entry.id == wanted || normalize_path(&entry.exe_path) == normalized)
         .ok_or_else(CommandError::not_found)
 }
 
@@ -51,16 +50,6 @@ pub(super) fn normalize_query(query: Option<String>) -> Option<String> {
     query
         .map(|query| query.trim().to_lowercase())
         .filter(|query| !query.is_empty())
-}
-
-pub(super) fn matches_query(entry: &DbAppEntry, query: Option<&str>) -> bool {
-    let Some(query) = query else {
-        return true;
-    };
-    entry.name.to_lowercase().contains(query)
-        || entry.original_name.to_lowercase().contains(query)
-        || entry.category.to_lowercase().contains(query)
-        || entry.exe_path.to_lowercase().contains(query)
 }
 
 /// Cover art Steam already downloaded for an installed game.
@@ -73,6 +62,31 @@ pub(super) fn steam_artwork(state: &AppState, id: &str) -> Option<String> {
         .into_iter()
         .find(|game| game.app_id == app_id)?
         .icon_path
+}
+
+/// Assemble the row shape the admin UI lists, from a lightweight summary row.
+///
+/// 摘要来自 SQL 查询（不含 `icon_base64`，`has_icon` 由 `icon_base64 IS NOT NULL`
+/// 判定），字段与 [`catalog_row`] 完全一致。
+pub(super) fn summary_row(entry: DbAppSummary) -> CatalogApp {
+    CatalogApp::from_parts(
+        entry.id,
+        entry.name,
+        entry.original_name,
+        entry.exe_path,
+        entry.category,
+        entry.source,
+        entry.is_hidden,
+        entry.is_user_added,
+        entry.args,
+        entry.has_icon,
+        entry.icon_source,
+        entry.icon_updated_at,
+        CatalogFlags {
+            favorite: entry.is_favorite,
+            pinned: entry.is_pinned,
+        },
+    )
 }
 
 /// Assemble the row shape the admin UI lists, from the persisted entry.

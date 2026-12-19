@@ -5,7 +5,7 @@
 ## 首次配对
 
 1. 手机发现 QingLink PC 后调用 `POST /api/v2/pairing/requests`。
-2. PC 上必须已运行并解锁桌面端：桌面端会弹出置顶的配对窗口显示 6 位匹配码（管理界面同时也显示），60 秒内有效，配对成功或超时后该窗口自动关闭；桌面端未运行或锁屏时该接口返回 423 `PAIRING_REQUIRES_DESKTOP`。
+2. PC 上必须已运行并解锁桌面端：桌面端会弹出置顶的配对窗口显示 6 位匹配码，60 秒内有效，配对成功或超时后该窗口自动关闭；桌面端未运行或锁屏时该接口返回 423 `PAIRING_REQUIRES_DESKTOP`。
 3. 手机确认匹配码并获得长期 token、PC id 和 MAC 地址。请求响应本身**不含** token：令牌只在确认阶段下发。
 4. token 写入 Android Keystore / iOS Keychain 支持的安全存储，控制通道连接 `/api/v2/events` 和 `/api/v2/input`。
 

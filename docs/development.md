@@ -1,6 +1,6 @@
 # 开发与排障
 
-配套阅读：[`architecture.md`](architecture.md)（结构）与 [`web-api.md`](web-api.md)（接口）。
+配套阅读：[`architecture.md`](architecture.md)（结构）、[`protocol/v2.md`](../protocol/v2.md)（手机协议）。
 
 ---
 
@@ -10,7 +10,7 @@
 | --- | --- |
 | 操作系统 | Windows 10/11 x64（桌面端、Windows 服务、系统控制都需要） |
 | Rust | stable，需支持 edition 2024（当前验证于 1.96） |
-| Node.js | 20+（只为构建前端；仅在有 `web-ui/dist` 时可以没有） |
+| nsh CLI | 0.10；仅修改 `apps/desktop/nsh-panel` TSX 时需要，日常 `cargo build` 不需要 |
 | Flutter/Dart | 仅移动端需要 |
 | Visual C++ 构建工具 | `rusqlite` 使用 `bundled`，需要 C 编译器 |
 
@@ -27,25 +27,12 @@ cargo build -p qinglink-desktop --bin QingLink
 target\debug\QingLink.exe
 ```
 
-`build.rs` 会自动处理前端：`web-ui/dist` 缺失或比源码旧时，它会依次尝试
-`npm run build`（Vite）与 `npm run build:fallback`（无子进程的 Rollup 构建），
-然后把产物内嵌进 exe。两者都失败时会内嵌一个说明性占位页并打 `cargo:warning`，
-**不会**让后端构建失败。
+nsh 面板的 `dist/bundle.js` 与 `dist/capabilities.json` **入库**，由
+`build.rs` 用 `include_str!` 直接嵌入 exe；构建期不跑 nsh CLI，也不依赖 Node。
+新增或修改 `host.call` 时，必须同步改 `nsh.json`、重新 `nsh build`、再重新编译 exe，
+三者缺一不可——否则 nsh 会以 `ERR_ACCESS_DENIED` 拦截调用，界面显示黄字。
 
-只改 Rust 时不会重复构建前端。想强制重建前端：
-
-```powershell
-$env:QINGLINK_BUILD_WEB = '1'
-cargo build -p qinglink-desktop --bin QingLink
-```
-
-想跳过前端构建、直接使用现有 `dist`：
-
-```powershell
-$env:QINGLINK_SKIP_WEB_BUILD = '1'
-```
-
-`build.rs` 在两种"内嵌的东西已经过期"的情况下会打 `cargo:warning`，都不阻断构建：
+`build.rs` 只在一个"内嵌资源已经过期"的情况下打 `cargo:warning`，不阻断构建：
 
 - **服务资源旧于服务源码**：`apps/desktop/assets/input/QingLinkService.exe` 比
   `services/qinglink-service` 或 `crates/qinglink-windows` 的源码旧——按第 5 节
@@ -54,13 +41,8 @@ $env:QINGLINK_SKIP_WEB_BUILD = '1'
   手机端和桌面端都会看到"没有图标"。
   该文件是构建产物、**不入库**（`.gitignore` 的 `/apps/desktop/assets/input/*.exe`）。
   全新 clone 里它根本不存在，这种情况 `build.rs` **不报警**（只有
-  `QINGLINK_REQUIRE_INPUT_ASSETS=1` 才会让构建失败），症状出现在运行时：桌面端
-  「安装服务」提示资源缺失，先按本文档 §2.3 生成它。
-- **内嵌界面旧于前端源码**：`web-ui/dist/index.html` 落后于 `web-ui/src`。这发生在
-  `QINGLINK_SKIP_WEB_BUILD=1` 或两条 npm 构建都失败时——此时内嵌的是**上一次的 `dist`**，
-  不是占位页。所以**"构建成功"不等于"界面是新的"**；占位页只在 `dist/index.html`
-  根本不存在时出现（`--self-check` 的 `web_interface.placeholder` 只回答"有没有界面"，
-  不回答"新不新"）。
+  `QINGLINK_REQUIRE_INPUT_ASSETS=1` 才会让构建失败），症状出现在运行时：面板
+  「修复服务」提示资源缺失，先按本文档 §2.3 生成它。
 
 `build.rs` 还负责 Windows 资源：`qinglink.rc` 里只有两样东西——应用清单
 （`1 RT_MANIFEST`）与应用图标（`1 ICON "assets/app-icon.ico"`）；`FILEVERSION` /
@@ -77,79 +59,30 @@ $env:QINGLINK_SKIP_WEB_BUILD = '1'
 要同时改这两处，换 exe 图标则不必碰托盘。
 
 本仓库没有构建脚本：跨语言编排全部由 `build.rs` 承担，日常只用
-`cargo` / `npm` / `flutter` 的原生命令（[`AGENTS.md`](../AGENTS.md) §7）。
+`cargo` / `nsh` / `flutter` 的原生命令（[`AGENTS.md`](../AGENTS.md) §7）。
 
-### 2.2 前端
+### 2.2 nsh 面板
 
 ```powershell
-cd apps\desktop\web-ui
-npm install
-npm run build          # 标准路径：vue-tsc 类型检查 + vite build
-npm run build:fallback # 备选路径：无子进程构建，用途见下
-npm run dev            # 开发服务器：默认 5173，/api 与 ws 已代理到桌面端 3722
+cd apps\desktop\nsh-panel
+nsh check
+nsh build -o dist
 ```
 
-**为什么有两条构建路径。** Vite 的 TS/SFC 转换依赖 esbuild，而 esbuild 通过派生
-子进程启动自己的服务。在禁止 Node 派生带管道子进程的环境里，`vite build` 会以
-`Error: spawn EPERM` 失败，栈顶是 esbuild 的 `ensureServiceIsRunning`。
-`build/build.mjs` 用 Rollup 程序化 API + `@vue/compiler-sfc` + terser（全部在进程内）
-复刻同一套生产构建，产出相同形状的 `dist/`。
+`nsh-panel/` 是标准 TSX 项目：`nsh.json`（元数据与 `capabilities.host`）、`App.tsx`
+（按 `host.params.mode` 分发）、`src/quick*.tsx`（手柄快捷面板）、`src/admin*.tsx`
+（完整管理窗口）、`src/types.ts` / `src/ui.tsx`（共享模块）、`.nsh/`（CLI 生成，不提交）、
+`dist/`（产物，入库）。面板不需要 `node_modules`，也没有 npm 构建路径。
 
-在正常机器上两条路径都可用，`npm run build` 是首选；`build.rs` 会先试它。
+同一 bundle 服务两扇窗口：Xbox 键唤起的快捷面板注入 `mode = "quick"`，托盘右键「打开管理
+窗口」注入 `mode = "admin"`。两者共用通用 host handler，管理窗口另挂 `admin_*` 五个函数。
+配色集中在 `src/types.ts` 的 `C`，组件只引用这些常量。面板固定为浅色简约风，不再提供
+主题切换；修改配色时确认两扇窗口、四个快捷页签的选中态与提示文字仍然可读。
 
-前端构建产物不可用时的症状很好认：界面显示"界面资源未构建"的说明页，
-`--self-check` 的 `web_interface.placeholder` 为 `true`。
-
-**开发环境的两套 web 资源。** 界面在开发期有两个互不相同的来源，别把它们混起来
-（Tauri 用 `devUrl` / `frontendDist` 两个字段表达的就是这件事）：
-
-| 模式 | 资源来源 | 谁在服务 | 地址 |
-| --- | --- | --- | --- |
-| Dev | `web-ui/src`，Vite 内存编译 + HMR | Vite dev server | <http://127.0.0.1:5173> |
-| Integrated | `web-ui/dist`，被 `build.rs` 内嵌进 exe | 桌面端本地 Web 服务 | <http://127.0.0.1:3722> |
-
-- 只改 Vue / TS / CSS 时**不要** `cargo build`：5173 直接跑源码，Rust 端只当 API。
-  此时 3722 上仍是旧界面，属正常现象。
-- 5173 依赖桌面端在跑：`vite.config.ts` 已把 `/api` 与 WebSocket 代理到 3722。
-  端口被占用时 Vite 会自动换端口，以终端输出为准。
-- 要让 exe 带上新前端：`npm run build`，或直接 `cargo build -p qinglink-desktop`
-  （`build.rs` 检测到 `src/` 里有文件比 `dist/index.html` 新就会自动重建，
-  `node_modules` 缺失时还会先跑 `npm install`）。
-- `QINGLINK_SKIP_WEB_BUILD=1` 会直接用现有 `dist`，可能在 exe 里静默内嵌过时界面；
-  只在明确知情时使用。
-- `dist/` 不入库（见 `web-ui/.gitignore`），仓库始终从源码构建。
-
-### 2.2.1 主题（浅色默认 / 深色 / 跟随系统）
-
-界面提供两套完整主题，右上角可切换：**浅色（默认）→ 深色 → 跟随系统** 三态循环。
-**未持久化偏好时用的是浅色，不是跟随系统**——否则系统深色的机器永远看不到亮色主题。
-
-- 颜色令牌全部在 `src/styles/light.css` 与 `src/styles/dark.css` 中成对定义，选择器是
-  `[data-theme='light']` / `[data-theme='dark']`；几何与排版在 `src/styles/tokens.css`。
-  **组件里不得出现颜色字面量**（`rgba(...)` / `#rrggbb`），需要新颜色就在两个主题文件里
-  各加一个同名令牌——只加一个会让另一个主题静默继承错的值。
-- 浅色令牌有对比度底线：正文与次要文本 ≥4.5:1，语义色落在自己的 soft 衬底上同样
-  ≥4.5:1（所以 soft 用低 alpha + 压深的语义色）。控件边界只需视觉可辨（≈2:1），
-  键盘可辨识性由 3px `--accent-ring` 焦点光环保证。改 `--text-3`、`--warning`
-  或 soft 系列的 alpha 时务必重新核算。
-- 几何与层次集中在 `src/styles/tokens.css`：圆角（控件 10 / 卡片 16 / 浮层 18）、
-  控件高度（36 / 30）、字号（基准 14）、字重、动效曲线。要换气质优先改这里，
-  不要在组件里写死尺寸。层次用 `--shadow-card` 与 `--surface-2`/`--surface-3` 表达；
-  深色下 `--shadow-card` 为 `none`，靠亮度差分层。
-- 主题写在 `<html data-theme>` 上，由 `src/stores/theme.ts` 维护；偏好存在
-  `localStorage['qinglink.theme']`，不经过桌面端接口（管理界面是浏览器页面，服务端不需要
-  知道它长什么样）。
-- `index.html` 里有一段**内联**脚本在样式表解析前定主题（含默认值），否则首屏会闪一帧
-  另一个主题。它读的键名与默认值必须与 `theme.ts` 的 `STORAGE_KEY` / `DEFAULT_MODE` 一致。
-- `--color-scheme` 随主题切换，让浏览器原生控件（滚动条、下拉框、日期选择器）跟随。
-  **不要在组件里单独写 `color-scheme: dark` 或给图片类控件加 `filter: invert(...)`**：
-  两者都会在浅色主题下坏掉。
-
-改主题时至少肉眼过一遍：概览（状态行/统计）、日志页（级别色与两个日期选择器）、
-应用列表（行悬停与搜索框清除按钮）、模态框（遮罩）、禁用态按钮。
-
-样式产物必须带内容哈希（`npm run build` 与 `npm run build:fallback` 都是如此）：
-后端对 `/assets/**` 发一年 `immutable`，固定名样式表会让改样式后刷新也看不到变化。
+**响应式约定。** nsh 会把 JSX 组件挂到独立 owner/响应式根，组件内部读取的顶层 signal
+不在 App 的追踪作用域内，host 事件更新后不会重渲染。因此 `App.tsx` 中的页签渲染函数
+必须是普通函数调用（`gamesTab()`），并让 signal 读取落在 App 的渲染作用域。根 View 的
+`flex:1 + minHeight:0` 同样关键，否则内层 Scroll 高度坍塌为 0，列表不可见。
 
 ### 2.3 服务与移动端
 
@@ -162,7 +95,7 @@ cd apps\mobile; flutter pub get; flutter run
 `QINGLINK_REQUIRE_INPUT_ASSETS=1` 构建桌面端。该文件是 `services/` 的**构建产物，不入库**：
 全新 clone 必须先按上面的 `cargo build -p qinglink-service` 加 `Copy-Item` 生成它。
 服务建议做 Authenticode 签名，但安装**默认不校验**
-签名——本机自建的未签名产物可以直接通过界面「修复服务」安装。要强制签名，在启动桌面端之前设置
+签名——本机自建的未签名产物可以直接通过 nsh 面板「管理」页的「修复服务 / 重新授权」安装。要强制签名，在启动桌面端之前设置
 `QINGLINK_REQUIRE_SIGNED_INPUT=1`，此时提权助手会拒绝未签名的服务资源或桌面端。无论哪种模式，
 内嵌资源的 SHA256 都会核对。
 
@@ -173,7 +106,7 @@ cd apps\mobile; flutter pub get; flutter run
 - `+` 之前是 `Cargo.toml` 的 `[workspace.package] version`，**手工维护**：功能变了改
   minor，只有修 bug 改 patch，破坏性变更改 major。
 - `+` 之后是构建号，由 `crates/qinglink-version/build.rs` **自动维护**：被跟踪的源码
-  （`crates/*`、`apps/desktop/src`、`apps/desktop/web-ui/src`、`apps/desktop/assets`、
+  （`crates/*`、`apps/desktop/src`、`apps/desktop/nsh-panel`、`apps/desktop/assets`、
   `services/qinglink-service/src`、`protocol/`，以及根 `Cargo.toml`、桌面端的 `.rc`
   与应用清单）指纹一变就加一，同一份源码重复构建不会变。`assets/input/` 下的服务
   二进制是构建产物，**不计入**指纹——否则刷新服务资源会让桌面端的号无谓地涨。
@@ -192,9 +125,9 @@ cd apps\mobile; flutter pub get; flutter run
 
 | 位置 | 字段 |
 | --- | --- |
-| 桌面端 `GET /api/admin/v1/health`、`/diagnostics` | `version` |
-| 桌面端界面（仪表盘「服务端版本」、诊断页「桌面端版本 / 服务端版本」） | 同上 |
+| 桌面端 Windows 文件属性 | `FILEVERSION` / `FileVersion` |
 | 服务端 `GET /api/v2/health` | `app_version` |
+| `--self-check` 输出 | `version` |
 | Windows 文件属性（两个 exe） | `FILEVERSION` / `FileVersion` |
 
 Windows 版本资源不再写死在 `.rc` 里：`apps/desktop/qinglink.rc` 只保留应用清单与应用图标
@@ -272,6 +205,27 @@ Android 只允许同包名 + 同签名的 APK 覆盖安装，而 runner 每次�
   与「签名不一致」（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）是两回事，排查见
   `apps/mobile/README.md`。
 
+### 2.6 在 OpenIDEA 里开发与打包
+
+项目级运行配置在 [`.openidea/run.toml`](../.openidea/run.toml)，打开仓库即自动加载，
+配置选择器里可直接运行，无需再手敲命令：
+
+| 配置 id | 名称 | 作用 |
+| --- | --- | --- |
+| `user:dev-desktop` | 开发 · 桌面端 | `cargo run --bin QingLink`，带 DEBUG 日志与启动面包屑 |
+| `user:dev-desktop-clean` | 开发 · 桌面端（独立数据目录） | 同上，但 `QINGLINK_DATA_DIR=.tmp-data`，不污染真实配置 |
+| `user:nsh-panel-build` | 构建 · nsh 面板 | `nsh build`，改 TSX 后先跑这条再编译 exe |
+| `user:build-service-release` | 打包 · 服务（release） | 构建 `QingLinkService.exe` |
+| `user:copy-service-asset` | 打包 · 刷新内嵌服务资源 | 复制服务 exe 到 `assets/input/` |
+| `user:package-desktop` | 打包 · 桌面端（release，完整流程） | 依次构建服务 → 刷新资源 → release 构建桌面端 |
+| `user:self-check` / `user:check-service` | 诊断 · 自检 / 服务管道 | 对应两个诊断开关 |
+| `user:verify-fmt` / `user:verify-check` | 校验 · Rust 格式 / 全工作区编译 | 静态校验 |
+
+个人专用配置（含被删除的检测配置）放 `.openidea/run.local.toml`，已由
+`.openidea/.gitignore` 排除，不入库。`user:nsh-panel-build` 需要 nsh CLI 在 PATH 上；
+其余配置只用 `cargo` / `powershell`，与本仓库"不新增包装脚本"的约定一致——run.toml 是
+IDE 配置，不是脚本。
+
 ---
 
 ## 3. 运行
@@ -308,15 +262,14 @@ cargo run --bin QingLink              # 同一终端里追加 DEBUG 记录
 启动后：
 
 - 托盘出现 QingLink 图标（Windows 11 可能先放进折叠区，可拖到任务栏固定）；
-- 管理界面在 <http://127.0.0.1:3722>；
-- 托盘左键单击 = 打开界面，右键 = 菜单；
+- 按 Xbox 键唤起 nsh 手柄面板（托盘右键菜单第一项「打开手柄面板」同效）；
+  托盘左键单击 = 打开 nsh 管理窗口（已打开则置前聚焦），右键 = 菜单（含手柄面板 / 管理窗口入口）；
 - 手机发起配对时弹出置顶窗口显示配对码，配对成功 / 超时 / 取消后自动关闭
-  （时序见 `docs/architecture.md` 9.4）；窗口没弹出来时，配对码仍在管理界面概览页。
+  （时序见 `docs/architecture.md` 9.4）。
 
-**`Shell_NotifyIcon(NIM_ADD)` 被拒绝时会自动打开浏览器**；拒绝后仍会按定时器重试一段
-时间（覆盖"Explorer 刚重启"这类可恢复情况）。若是**重试无法修复**的拒绝——最常见的是
-完整性级别不匹配——则不再空耗重试预算，立刻记录一条 `ERROR` 并给出处理办法，同时把原因
-写进 `/api/admin/v1/overview` 的 `tray.blocked_reason`。
+**`Shell_NotifyIcon(NIM_ADD)` 被拒绝时会在日志里提示改用 Xbox 键面板**；拒绝后仍会按定时器
+重试一段时间（覆盖"Explorer 刚重启"这类可恢复情况）。若是**重试无法修复**的拒绝——
+最常见的是完整性级别不匹配——则不再空耗重试预算，立刻记录一条 `ERROR` 并给出处理办法。
 
 **完整性级别由启动它的宿主决定。** 终端是 medium 不等于从它启动的子进程是 medium：
 子进程继承父进程的令牌，而 low 进程无法创建 medium 子进程。启动日志与
@@ -328,12 +281,11 @@ INFO QingLink: QingLink 桌面端启动 ... integrity=low shell_integrity=medium
 
 | 端口 | 用途 |
 | --- | --- |
-| 3722 | 本地管理界面（仅回环） |
 | 3721 | 服务对外协议（HTTP + WS） |
 | 3723 | UDP 局域网发现 |
 
 **退出会请求服务停止**，这与"重启"不同。验证时若不想影响正在运行的服务，
-请强制结束进程（`Stop-Process`）而不是走界面上的"退出"。
+请强制结束进程（`Stop-Process`）而不是走托盘菜单的"退出"。
 
 **正在运行的实例会锁住 exe。** `cargo run` 在这种情况下的表现是构建阶段报
 `error: failed to remove file ...\target\debug\QingLink.exe` / `拒绝访问。 (os error 5)`
@@ -376,12 +328,8 @@ target\debug\QingLink.exe --check-service
 | `tray_registration.attempts` | 已尝试的重试次数：启动时首次注册就被永久拒绝为 `0`（还没走过重试）；重试路径上为该轮已尝试次数 |
 | `tray_registration.blocked_reason` | 非空 = 重试无法修复，字段本身就是处理办法 |
 | `log_dir_writable` | 日志目录是否可写 |
-| `web_interface.placeholder` | 前端是否缺失 |
+| `panel.mode` | 固定为 `nsh`；桌面端没有浏览器 UI |
 | `service.*` | 服务安装/运行/二进制哈希比对结果，以及回环健康协议 `network_ready` |
-
-同样的托盘诊断也出现在 `/api/admin/v1/overview` 的 `tray` 字段里，仪表盘的"安全输入
-服务体检"卡片会直接显示——包括"注册被拒绝"的完整原因，所以不装命令行也能看到图标为什么
-不见了。
 
 服务**管道**是否可连由 `--check-service` 单独回答（`--self-check` 刻意不触碰服务）。
 它的 `probe.outcome` 直接给出结论：
@@ -389,55 +337,38 @@ target\debug\QingLink.exe --check-service
 | `probe.ok` | `probe.code` | 含义与处理 |
 | --- | --- | --- |
 | `true` | 服务端返回的结论码（`capabilities` 为 `OK`） | 管理通道可用，桌面端能完整工作 |
-| `false` | `PIPE_UNREACHABLE` | 连不上管道、请求失败，或管道通了但服务协议版本与桌面端不匹配；`probe.error` 含完整错误链与 OS 错误码 |
+| `true` | `VERSION_MISMATCH` | 服务协议版本与桌面端不同，但**按兼容模式连接可用**；`service_version` / `desktop_version` 给出两侧版本，`outcome` 提示更新。支持的功能照常用，不支持的命令由服务端 `UNKNOWN_COMMAND` 单独拒绝 |
+| `false` | `PIPE_UNREACHABLE` | 连不上管道或请求失败；`probe.error` 含完整错误链与 OS 错误码 |
 
-`probe.outcome` 会按 `install_state` 把 `PIPE_UNREACHABLE` 再分成"服务没装 / 未运行"与
-"环境禁止管道"两种处理建议；`probe.code` 本身不区分。
+版本不同**不再阻断连接**：旧服务缺少 `capabilities` 时用本地 `legacy_capabilities()` 兜底，
+服务租约心跳也按兼容模式继续。`probe.outcome` 会按 `install_state` 把 `PIPE_UNREACHABLE` 再分成
+"服务没装 / 未运行"与"环境禁止管道"两种处理建议；`probe.code` 本身不区分。
 
 ---
 
 ## 5. 排障
 
-### 启动后浏览器（Edge）弹出"需要管理员权限"或卡住不响应
-
-这是**桌面端以管理员令牌运行**导致的，不是浏览器坏了。原因链：
-
-1. 桌面端用 `ShellExecute` 打开 <http://127.0.0.1:3722>；
-2. 如果当前进程带管理员令牌，浏览器就会以管理员身份启动；
-3. Chromium 内核（Edge/Chrome）**拒绝以管理员身份运行**——Edge 会弹出要求管理员权限
-   的提示框并停止响应。
-
-诊断（`--self-check` 不含这项，看日志）：
-
-```powershell
-# 运行中的桌面端会在打开界面时记录一行，elevated 就是答案
-# %LOCALAPPDATA%\QingLink\logs\qinglink.<日期>.log 或终端
-#   INFO QingLink: 打开管理界面 url="http://127.0.0.1:3722" elevated=true
-```
-
-处理：
-
-- **首选**：不要以管理员身份启动桌面端。它不需要提权——安装/启停服务时会临时拉起
-  UAC 辅助进程（`--input-service-control`），自身保持普通用户权限即可。
-  从"以管理员身份运行"的终端里 `cargo run` 是最常见的触发方式。
-- 已有修复兜底：进程检测到自己以管理员运行时，会改用**资源管理器**的
-  `explorer.exe` 将 URL 交给用户 shell（`qinglink_windows::browser`），这样浏览器落在用户
-  完整性级别上，不再被拒绝。该路径依赖 explorer.exe 在运行，失败时会回退到直接启动，
-  并在日志里留一条 `无法通过资源管理器打开浏览器`。
-- 如果提示仍在，说明浏览器实例本身有问题（配置文件损坏、或已有一个管理员实例在跑）：
-  先结束所有 `msedge.exe` 再试，或直接手动打开 <http://127.0.0.1:3722>。
-
-### 界面打不开 / 浏览器显示连接被拒绝
+### 按 Xbox 键没有弹出面板
 
 按顺序查：
 
 1. 进程还在吗？`Get-Process QingLink`
-2. 端口被占了吗？`Get-NetTCPConnection -LocalPort 3722 -State Listen`
-3. 看日志：`%LOCALAPPDATA%\QingLink\logs\qinglink.<日期>.log`（也可在界面的日志页下载）
+2. 手柄监听是否启动？日志里搜 `gamepad watcher started`；缺失说明 XInput 不可用。
+3. 面板状态机是否卡在过渡态？日志里搜 `Xbox 键在面板过渡态被忽略`；这是防双击在工作，
+   松开再按即可，不需要重启。
+4. 看日志：`%LOCALAPPDATA%\QingLink\logs\qinglink.<日期>.log`。
 
-如果进程活着但端口没人监听，看日志里有没有 `Web 管理服务异常退出`——那通常意味着
-路由配置断言失败或端口被占用。路由在 worker 线程启动**之前**于调用线程构建，
-所以路由写错会在启动期就暴露，而不是留下一个"看着健康"的进程。
+桌面端不再监听 HTTP，也没有浏览器界面；旧版内部 HTTP 端口不存在是正常的。
+
+### 面板出现黄字错误
+
+黄字通常来自 `host.call` 失败，按下面顺序定位：
+
+1. 日志里搜 `面板前端错误` 与具体 host 函数名；前端错误已通过 `log_error` 回传。
+2. 若报 `the embedding app did not answer`，说明 Rust handler 没有 `resolve` / `reject`。
+3. 若报 `ERR_ACCESS_DENIED`，说明 `nsh.json` 的 `capabilities.host` 少声明了该函数，
+   或 `dist/capabilities.json` 没有随 `nsh build` 更新。
+4. 若报"服务未授权当前桌面端"，在面板「管理」页选择「修复服务 / 重新授权」。
 
 ### 托盘图标看不见
 
@@ -459,47 +390,46 @@ target\debug\QingLink.exe --check-service
    - `true` 且 `verified=true` → `Shell_NotifyIconGetRect` 已确认图标在通知区域；
      `rect` 是它的真实坐标。
 2. **先看 Windows 11 的折叠区**（任务栏的 `^` 或"其他系统托盘图标"），把它拖到任务栏上
-   固定。注册被拒绝或重试停止时桌面端会自动打开管理界面。
+   固定。注册被拒绝或重试停止时桌面端会在日志里提示改用 Xbox 键面板。
 3. **图标像素对不对？** 确认 `--self-check` 的 `monochrome` 为 `false`、
    `icon_handle_ok` 为 `true`。`monochrome` 为 `true` 说明有人把图标转成了纯黑——这正是
    本项目历史上的真实缺陷，见 [`architecture.md` 第 6 节](architecture.md#6-托盘子系统含历史缺陷)。
-4. **图标消失了又出现？** Explorer 重启会让图标消失；托盘窗口监听 `TaskbarCreated`，并在收到通知后重新执行 `NIM_ADD`（同时解除"永久拒绝"状态，因为新的通知区域可能与本进程同级）。启动时 Shell 尚未就绪导致的短暂失败也会定时重试；**重试无法修复的拒绝**（`error_code=5` 且完整性级别不一致）不会空耗预算，会立刻记录 `ERROR` 并尝试打开管理界面。
+4. **图标消失了又出现？** Explorer 重启会让图标消失；托盘窗口监听 `TaskbarCreated`，并在收到通知后重新执行 `NIM_ADD`（同时解除"永久拒绝"状态，因为新的通知区域可能与本进程同级）。启动时 Shell 尚未就绪导致的短暂失败也会定时重试；**重试无法修复的拒绝**（`error_code=5` 且完整性级别不一致）不会空耗预算，会立刻记录 `ERROR` 并提示按 Xbox 键唤起面板。
 
 托盘不再依赖 `tray-icon` 之类的托盘 crate，而是直接用 Win32 外壳 API，原因和实现要点见
 [`architecture.md` 第 6.1 / 6.1.1 节](architecture.md)。
 
-### 界面显示"服务未安装/未连接"
+### 面板提示"服务未安装/未连接"
 
-`/api/admin/v1/*` 中依赖服务的接口返回 `503 SERVICE_UNAVAILABLE`，这是**预期**
-降级，不是崩溃。检查：
+这是**预期降级**，不是面板崩溃。检查：
 
 ```powershell
 sc.exe query QingLinkService
 ```
 
-若未安装，在界面的"安全桌面输入服务"卡片里点"安装/修复"（会弹 UAC）。
+若未安装，按 Xbox 键打开面板，切到「管理」页选择「修复服务 / 重新授权」（会弹 UAC）。
 
-### 应用列表、设备列表全部报 SERVICE_UNAVAILABLE
+### 游戏列表为空、设备与配对不可用
 
 桌面端与服务之间走命名管道。有三个常见原因，`--check-service` 会把它们区分开：
 
 1. 服务确实没运行；
-2. **执行环境禁止打开命名管道**。受限沙箱会阻止子进程访问命名管道，此时
-   `/api/admin/v1/service` 的 `last_error` 会是 `cannot connect to local pipe`，
-   而 `install-state` 却报告服务正在运行——这个组合就是环境限制的典型特征，
-   不是代码缺陷。
-3. **装了旧版服务**（协议不匹配）。此时管道能连上、服务也在跑，但服务不认识 v2 管理
-   协议，应答里没有 `version` / `request_id`。典型特征是 `--check-service` 输出
+2. **执行环境禁止打开命名管道**。受限沙箱会阻止子进程访问命名管道；日志里会出现
+   `cannot connect to local pipe`，而 `install_state` 却报告服务正在运行——这个组合就是
+   环境限制的典型特征，不是代码缺陷。
+3. **装了旧版服务**（版本不匹配）。此时管道能连上、服务也在跑，但服务可能不认识部分
+   v2 管理命令 DesktopCommand。桌面端按兼容模式连接，界面提示更新；支持的功能照常用，
+   个别新命令由服务端 `UNKNOWN_COMMAND` 拒绝。`--check-service` 输出
 
    ```json
-   "probe": { "ok": false, "error": "服务协议版本不匹配（服务 0 / 桌面端 2），请升级或修复服务" },
+   "probe": { "ok": true, "code": "VERSION_MISMATCH", "outcome": "兼容模式可用：..." },
+   "service_version": "0", "desktop_version": "2",
    "install_state": { "available": true, "service_binary_matches": true, "service_running": true }
    ```
 
-   也就是"体检说可用、链路说未连接"。`GET /api/admin/v1/service` 的 `state` 会是
-   `protocol_mismatch`，界面（概览页与「诊断」页）会直接给出「修复服务」动作。
-   **这是重装能修好的那一种**：修好的前提是 `apps/desktop/assets/input/QingLinkService.exe`
-   本身是新的（见下节）。
+   **要升级就重装**：在面板「管理」页选择「修复服务 / 重新授权」即可。修好的前提是
+   `apps/desktop/assets/input/QingLinkService.exe` 本身是新的（见下节）。不升级也能用
+   旧服务支持的那部分功能。
 
 最快的确诊方式：
 
@@ -535,7 +465,7 @@ Access is denied. (os error 5)`）。**"服务在运行 + 管道被拒"时不要
    `未检测到连接到 Windows 桌面的显示器` 表示代理自己也没枚举到（PC 确实没接显示器，
    或代理被拉到了非交互会话）。
 
-服务升级后必须让**服务与代理一起重启**（界面「诊断」页的「修复服务（升级）」），
+服务升级后必须让**服务与代理一起重启**（nsh 面板「管理」页的「修复服务 / 重新授权」），
 只重启桌面端不会换掉正在运行的代理。
 
 ### 改了服务端代码，界面却仍显示"服务未连接"
@@ -557,16 +487,15 @@ Copy-Item .\target\debug\QingLinkService.exe .\apps\desktop\assets\input\QingLin
 # 3. 重建桌面端（build.rs 会重新内嵌资源；资源比服务源码旧时会打印 cargo:warning）
 cargo build -p qinglink-desktop --bin QingLink
 
-# 4. 启动新的桌面端，在「诊断」页点「修复服务（升级）」，确认 UAC
+# 4. 启动新的桌面端，按 Xbox 键打开面板，在「管理」页点「修复服务 / 重新授权」，确认 UAC
 
 # 5. 验证
 target\debug\QingLink.exe --check-service   # 期望 probe.ok = true
 ```
 
 第 3 步必须**最后**做：`C:\Program Files\QingLink\Input\trusted-desktop.json` 里记录的是
-桌面端可执行文件的 SHA256，服务的每次安装都会重新登记它。任何一次 `cargo build` 都会让
-哈希失效，此时 `/api/admin/v1/service` 的 `state` 变成 `unauthorized`，界面会提示重新登记；
-再点一次"修复服务"即可。
+桌面端可执行文件的 SHA256，服务的每次安装都会重新登记它。更换 exe 后哈希会失效，此时面板
+会提示服务未授权；在「管理」页再点一次「修复服务 / 重新授权」即可。
 
 ### 退出桌面端后服务也没了
 
@@ -580,21 +509,19 @@ QingLinkService` 显示 STOPPED 时不必急着"修复服务"。
 说明停服务之后仍有 `QingLinkService.exe --session-agent` 子进程在退出中、继续映射着服务镜像。
 安装已按 500ms 间隔重试最多 15 秒，正常情况下几秒内就会成功；只有超过重试窗口才会报这个错。
 
-### 日志页只有最近 5000 条
+### 日志保留多少、从哪里看
 
-这是设计如此：**日志不写数据库**，只在内存里保留最近 5000 条供界面查询与实时推送，
-更早的记录在 `%LOCALAPPDATA%\QingLink\logs\qinglink.<日期>.log` 里，用界面上的"下载"
-或 `/logs/download` 取。
+日志不写数据库。桌面端先把日志追加到按天轮转的文本文件
+`%LOCALAPPDATA%\QingLink\logs\qinglink.<日期>.log`，同时在进程内保留最近 5000 条环形缓冲，
+供 `--self-check` 与命令行排障定位"刚刚发生了什么"；这份缓冲不跨重启，也不是用户界面的
+数据来源。管理端删除后不再提供日志界面、下载接口或实时推送，排障直接看文本日志即可。
 
-日志页可以在两个来源之间切换：桌面端（上面的内存缓冲 + 实时推送）与
-`QingLinkService`（`%ProgramData%\QingLink\logs\QingLinkService.log.<日期>`，按需解析、
-不是实时流）。服务端目录对交互用户是可读的，所以桌面端直接读文件，不走 IPC——这也避开了
-管理管道 64 KiB 的帧上限。「导出诊断包」会把诊断报告与两个来源的日志尾部拼成一个纯文本
-文件。
+服务日志在 `%ProgramData%\QingLink\logs\QingLinkService.log.<日期>`。该目录对交互用户可读，
+可用文本编辑器或 `Select-String` 直接查，不需要走管道，也就没有 64 KiB 帧上限的问题。
+桌面端与服务的日志现在是两个独立文件，不再拼装"诊断包"。
 
-日志记录按**写入顺序倒序**返回（实现是 `entries.iter().rev()`，顺序由进程内单调递增的
-`id` 决定，并不按 `timestamp_ms` 排序）；`id` 只在**当前进程内**单调递增（每次启动从 1
-重新开始），因此跨重启不要用 `id` 比较新旧。
+进程内缓冲的 `id` 只在**当前进程内**单调递增（每次启动从 1 重新开始），跨重启不要用
+`id` 比较新旧；真正需要跨进程对照时以日志行里的时间戳为准。
 
 ### 权限被拒的日志
 
@@ -618,8 +545,9 @@ $env:QINGLINK_LOG_LEVEL = 'debug'
 cargo run --bin QingLink 2>&1 | Tee-Object .\qinglink-startup.log
 ```
 
-正常启动不会退出，会持续运行并监听 `http://127.0.0.1:3722`。若仍立即退出，把
-`qinglink-startup.log` 中最后一个 `[qinglink-startup]` 面包屑和 `QingLink 启动失败：` 行一并提供。
+正常启动不会退出，会常驻运行：托盘可交互、按 Xbox 键能唤起 nsh 面板、服务租约线程保持工作。
+若仍立即退出，把 `qinglink-startup.log` 中最后一个 `[qinglink-startup]` 面包屑和
+`QingLink 启动失败：` 行一并提供。
 
 如果错误是 `Error code 14: Unable to open the database file`，通常表示当前终端的
 Windows 完整性级别低于 `%LOCALAPPDATA%\QingLink` 文件，或数据库目录/文件不可写。
@@ -651,9 +579,9 @@ cargo run --bin QingLink
    要同时看屏幕又落盘就用管道（`cargo run ... | Tee-Object`）。若仍不可见，把
    `--self-check` 的输出附上一起排查。
 3. **日志有但托盘没有图标** —— 看第 4 节的 `tray_registration.visible` 判读，以及
-   "托盘图标看不见"一节。只有 NIM_ADD 被拒绝时应用才会自动打开浏览器。
+   "托盘图标看不见"一节。NIM_ADD 被拒绝时应用只在日志里提示改用 Xbox 键面板，不会再打开浏览器。
 
-若日志有了但**进程停在启动中间**（端口不监听、界面打不开），设
+若日志有了但**进程停在启动中间**（服务租约未创建、面板打不开），设
 `QINGLINK_STARTUP_TRACE=1` 再跑一次，stderr 会逐阶段打印带耗时的面包屑：
 
 ```powershell
@@ -667,12 +595,14 @@ target\debug\QingLink.exe
 [qinglink-startup] +  0.000s main entered
 [qinglink-startup] +  0.034s preferences loaded
 [qinglink-startup] +  0.048s logs initialised
-[qinglink-startup] +  0.068s web listener reporting ready
+[qinglink-startup] +  0.068s service transport started
+[qinglink-startup] +  0.101s desktop state assembled
+[qinglink-startup] +  0.112s entering the main loop
 ```
 
 **启动路径上不允许出现无期限的阻塞操作。** 这条规矩来自一次真实的踩坑：日志历史曾经
 放在独立的 `logs.db` 里，启动时打开 SQLite 连接池在数据目录被拒绝的环境下会**无限期
-挂住**——进程活着、端口不开、日志为空，看起来像"什么都没启动"。现在日志只写文本文件。新增
+挂住**——进程活着、托盘没图标、日志为空，看起来像"什么都没启动"。现在日志只写文本文件。新增
 任何启动期 IO（磁盘、管道、注册表、进程）时都要给它一个期限，或者挪出启动路径。
 
 ---
@@ -683,8 +613,9 @@ target\debug\QingLink.exe
 cargo fmt --all --check
 cargo check --workspace --all-targets
 
-# 前端 / 移动端静态检查
-cd apps\desktop\web-ui; npm run typecheck
+# nsh 面板与移动端静态检查
+nsh check apps\desktop\nsh-panel
+nsh build apps\desktop\nsh-panel -o apps\desktop\nsh-panel\dist
 cd apps\mobile; flutter analyze
 ```
 
@@ -714,12 +645,14 @@ cd apps\mobile; flutter analyze
 4. **不要在 main 线程之外做托盘操作**；保持唤醒的 `SetThreadExecutionState`
    只由服务常驻线程调用，桌面端不应再出现该 API。
 5. **不要在主循环里做阻塞 IO**；管道调用最长 3 秒。
-6. **Web 处理函数不能直接碰只属于 main 线程的状态**，走 `HostCommand`。
+6. **nsh host handler 不直接碰只属于 main 线程的状态**；需要后台任务时先
+   `call.into_reply()` 保存 `HostReply`，工作线程结束后 `resolve` / `reject`。
 7. **新增日志 sink 时保持"失败即降级"**：日志坏了不能让应用起不来。
-8. **改了接口就同步改 `docs/web-api.md`。** 那份文档是契约，不是事后说明。
+8. **改了协议或服务接口就同步改 `protocol/v2.md`、`protocol/requests.md` 与 schema**；
+   改了 `host.call` 就同步改 `nsh.json` 并重建 `dist/`。文档是契约，不是事后说明。
 9. **不要移除 `tray/icon.rs` 里的颜色处理**（见第 5 节）。
-10. **不要给管理接口加认证**，也不要把它绑到非回环地址；安全性来自"本机可访问"
-    加上服务的管道授权。
+10. **不要给桌面端引入 HTTP 管理接口**；桌面端不监听 TCP。手机协议认证见
+    `protocol/v2.md`，桌面端与服务的本地管道访问由服务 ACL 与桌面端 SHA256 登记约束。
 11. **代码不得存在大文件、文档必须同步、不新增测试**——这三条是硬约束，完整判据分别见
     [`AGENTS.md`](../AGENTS.md) §2（含 §2.3 的棘轮清单与 §2.4 的自查命令）、§3.1（同步映射表）、
     §4。此处不重复，避免与权威表分叉。

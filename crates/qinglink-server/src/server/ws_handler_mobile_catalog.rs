@@ -133,18 +133,17 @@ fn handle_icon_preview(path: &str) -> WsServerMessage {
 }
 
 /// 列出被屏蔽的条目，按名称排序后整表返回。
+///
+/// 只查隐藏条目的摘要（不读 `icon_base64` 载荷），SQL 已过滤 `is_hidden <> 0`。
 fn handle_blocked_entries(state: &AppState) -> WsServerMessage {
-    let entries = match crate::lock_unpoisoned(&state.app_db).get_all_apps() {
+    let entries = match state.hidden_catalog_summaries() {
         Ok(entries) => entries,
         Err(error) => {
             return WsServerMessage::Response(WsServerResponse::error("LIST_FAILED", &error));
         }
     };
-    let mut items: Vec<crate::protocol::responses::LauncherItemSummary> = entries
-        .into_iter()
-        .filter(|entry| entry.is_hidden)
-        .map(blocked_summary)
-        .collect();
+    let mut items: Vec<crate::protocol::responses::LauncherItemSummary> =
+        entries.into_iter().map(blocked_summary).collect();
     items.sort_by(|left, right| {
         left.name
             .to_lowercase()
@@ -189,7 +188,7 @@ fn handle_catalog_scan(state: &AppState, kind: &str) -> WsServerMessage {
 
 /// Present one blocked catalog row in the same shape as a normal list entry.
 fn blocked_summary(
-    entry: crate::service::app_db::DbAppEntry,
+    entry: crate::service::app_db::DbAppSummary,
 ) -> crate::protocol::responses::LauncherItemSummary {
     crate::protocol::responses::LauncherItemSummary {
         id: entry.id,

@@ -56,7 +56,7 @@ pub fn open_url(url: &str) -> Result<OpenOutcome> {
         match std::process::Command::new("explorer.exe").arg(url).spawn() {
             Ok(_) => return Ok(OpenOutcome::Opened),
             Err(error) => {
-                tracing::warn!(%error, "无法通过 Explorer 打开管理界面，回退到默认 shell")
+                tracing::warn!(%error, "无法通过 Explorer 打开链接，回退到默认 shell")
             }
         }
     }

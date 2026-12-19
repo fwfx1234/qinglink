@@ -1,3 +1,7 @@
+// 安装/启停的入口由 CLI 提权 helper、自更新重登记与 nsh 面板的"修复服务"共用；
+// 保留完整状态机，避免面板只显示状态却无法完成首次安装或授权重登记。
+#![allow(dead_code)]
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -358,8 +362,10 @@ pub fn restart_service_elevated() -> Result<String> {
 fn is_elevated() -> bool {
     #[cfg(target_os = "windows")]
     {
-        // SAFETY: IsUserAnAdmin does not dereference caller-provided pointers.
-        unsafe { windows::Win32::UI::Shell::IsUserAnAdmin().as_bool() }
+        // `IsUserAnAdmin` 在管理员组为 deny-only 的 Medium IL 令牌下也返回 false
+        // （已过滤的 UAC 令牌），会把真正提权后的助手误判为未提权；这里改为查询
+        // 令牌的 TokenElevation，与其他模块（elevation/浏览器）保持同一判据。
+        qinglink_windows::browser::is_elevated()
     }
     #[cfg(not(target_os = "windows"))]
     {
