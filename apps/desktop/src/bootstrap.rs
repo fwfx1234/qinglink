@@ -183,17 +183,24 @@ fn assemble(
     trace_step(started_at, "install state probing started");
 
     // --- Desktop state -----------------------------------------------------
-    // nsh 面板是唯一界面：设置镜像与安装状态由桌面端直接持有。
+    // nsh 面板是唯一界面：设置镜像、安装状态与更新状态由桌面端直接持有。
+    let update = SharedUpdateState::default();
+    // 自更新后的新进程先消费结果文件：失败原因写入更新状态供管理窗口展示，
+    // 并跳过本次自动检查，避免检查立刻把错误提示冲掉。
+    let update_failed =
+        updater::self_update::consume_update_result(&update, options.update_result.as_ref());
     let state = Arc::new(DesktopState::new(
         settings,
         install_state,
         Arc::clone(&environment.logs),
         environment.preferences.clone(),
+        update,
     ));
     trace_step(started_at, "desktop state assembled");
-    // 自更新结果已无界面展示，消费后丢弃，避免残留文件影响下一次启动。
-    let discard = SharedUpdateState::default();
-    let _ = updater::self_update::consume_update_result(&discard, options.update_result.as_ref());
+    if !update_failed {
+        // 后台自动检查更新：失败只影响更新状态，不阻断桌面端启动。
+        crate::nsh_panel::update::auto_check(Arc::clone(&state));
+    }
 
     // --- Tray --------------------------------------------------------------
     let (tray, tray_rx, panel_fallback_opened) = create_tray(false, started_at);

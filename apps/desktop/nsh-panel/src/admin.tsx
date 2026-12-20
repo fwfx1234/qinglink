@@ -21,6 +21,7 @@ import {
 import { ADMIN_C as C } from "./types";
 import { Badge, Button, Card, DataRow, EmptyBlock, ErrorBanner, LoadState, RowActions, StatCard, ToggleRow } from "./admin_ui";
 import { appsPage } from "./admin_apps";
+import { updatePage } from "./admin_update";
 import { devicesPage, logsPage } from "./admin_panels";
 
 const SECTION_GLYPH: Record<AdminSection, string> = {
@@ -28,6 +29,7 @@ const SECTION_GLYPH: Record<AdminSection, string> = {
   apps: "▦",
   devices: "◉",
   logs: "≡",
+  update: "⇧",
   settings: "⚙",
   diagnostics: "✦",
 };
@@ -285,13 +287,14 @@ function settings() {
         />
       </Card>
 
-      <Card title="维护" subtitle="重启服务会触发管理员权限提示（UAC）">
+      <Card title="维护" subtitle="关闭 / 重启服务会触发管理员权限提示（UAC）">
         <RowActions>
+          <Button label="关闭服务" kind="danger" onPress={() => { void action("stop_service"); }} />
           <Button label="重启服务" onPress={() => { void action("restart_service"); }} />
           <Button label="重新读取设置" onPress={() => { void refresh(); }} />
           <Button label="退出桌面端" kind="danger" onPress={() => { void action("exit_desktop"); }} />
         </RowActions>
-        <SectionLabel text="退出桌面端会关闭托盘图标并停止本机管理界面；安全输入服务是否继续由服务进程决定。" />
+        <SectionLabel text="退出桌面端只关闭托盘与管理界面，服务继续运行；服务仅在「关闭服务」中手动停止，关闭后手机远程与安全输入将不可用。" />
       </Card>
     </Scroll>
   );
@@ -358,6 +361,7 @@ function content() {
   if (current === "apps") return appsPage();
   if (current === "devices") return devicesPage();
   if (current === "logs") return logsPage();
+  if (current === "update") return updatePage();
   if (current === "settings") return settings();
   if (current === "diagnostics") return diagnostics();
   return overview();

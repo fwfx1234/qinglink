@@ -1,6 +1,7 @@
 import { Image, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { C, TABS, TAB_LABEL, type Tab } from "./types";
+import type { InputMode } from "./quick_state";
 
 /** 顶部品牌头：连接状态 + 可点击的关闭按钮（鼠标与键盘都能关闭面板）。 */
 export function Header(props: { onClose?: () => void }) {
@@ -220,8 +221,19 @@ export function ActionRow(props: {
   );
 }
 
+/** 按键图例：随最近一次输入设备（手柄 / 键盘 / 鼠标）实时切换文案。 */
+function keyHints(mode: InputMode): string {
+  if (mode === "keyboard") {
+    return "方向键 选择 · Enter 确认 · Delete 结束进程 · Esc 返回 · Tab 切页 · Y 筛选";
+  }
+  if (mode === "mouse") {
+    return "点击 选择/执行 · 进程页点选后按 X 或 Delete 结束进程";
+  }
+  return "摇杆 滚动(推住加速) · 方向键 选择/切页 · A 确认 · X 结束进程 · B 返回 · LB/RB 切页 · Y 筛选";
+}
+
 /** 底部固定高度区域：提示条与按键图例共用同一块高度，避免打开时上下跳动。 */
-export function Footer(props: { message: string; busy: boolean }) {
+export function Footer(props: { message: string; busy: boolean; inputMode: InputMode }) {
   const text = props.message || (props.busy ? "处理中…" : "");
   return (
     <View style={{ height: 76, justifyContent: "flex-end" }}>
@@ -235,10 +247,10 @@ export function Footer(props: { message: string; busy: boolean }) {
       </View>
       <View style={{ height: 1, backgroundColor: C.border, marginTop: 10, marginBottom: 12 }} />
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text style={{ color: C.faint, fontSize: 11 }}>
-          鼠标点击 · 方向键/摇杆 选择 · A/Enter 确认 · B/Esc 返回 · Tab/LB/RB 切页 · Y 筛选
+        <Text style={{ color: C.faint, fontSize: 11 }}>{keyHints(props.inputMode)}</Text>
+        <Text style={{ color: C.accentDim, fontSize: 11, fontWeight: "bold" }}>
+          {props.inputMode === "keyboard" ? "ESC 关闭" : "XBOX 关闭"}
         </Text>
-        <Text style={{ color: C.accentDim, fontSize: 11, fontWeight: "bold" }}>XBOX 关闭</Text>
       </View>
     </View>
   );

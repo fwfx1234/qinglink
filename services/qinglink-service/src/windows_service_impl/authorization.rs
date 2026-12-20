@@ -125,17 +125,25 @@ pub(super) fn desktop(pipe: HANDLE) -> Result<DesktopPeer> {
                 .context("desktop trust record missing; repair service installation")?,
         )?;
         let image = super::process_image_path(process_handle)?;
-        ensure!(
-            image == trust.path.canonicalize()?,
-            "desktop executable path is not registered"
-        );
-        // 只有同一路径、同一会话用户的桌面端才能走到这里；哈希不再作为硬拒绝条件，
-        // 而是由服务自行刷新登记。这样重新打包 / 自升级后首次连接即可恢复授权，
-        // 不必再靠提权「修复服务」。身份边界（DACL + 会话 SID + 映像路径）未放宽。
+        // 映像路径与哈希都不再作为硬拒绝条件：桌面端重新打包、自升级或换位置启动时
+        // 路径会变，若仍要求提权重写登记，就会出现"服务正常却全部命令被拒"的死锁。
+        // 真正的身份边界是管道 DACL + 会话 SID + 令牌用户（上方均已通过），这里只做
+        // 提醒，并把登记刷新为当前实际映像，纯作诊断记录。
+        let registered_path = trust
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| trust.path.clone());
+        if image != registered_path {
+            tracing::warn!(
+                path = %image.display(),
+                registered = %registered_path.display(),
+                "桌面端映像路径与登记不一致，按兼容模式授权并更新登记"
+            );
+        }
         let bytes = std::fs::read(&image).context("read registered desktop image")?;
         let digest = format!("{:x}", Sha256::digest(bytes));
-        if digest != trust.sha256 {
-            refresh_trusted_hash(&record, &trust.path, digest)?;
+        if digest != trust.sha256 || image != registered_path {
+            refresh_trusted_hash(&record, &image, digest)?;
         }
         // The live process handle plus creation time protects against PID reuse.
         if cache.len() >= 16 {

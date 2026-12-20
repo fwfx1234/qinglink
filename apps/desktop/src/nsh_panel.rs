@@ -24,9 +24,12 @@ pub(crate) mod admin_bridge;
 pub(crate) mod bridge;
 pub(crate) mod games;
 pub(crate) mod icon;
+mod input_mode;
 mod keyboard;
 pub(crate) mod media;
+mod stick_scroll;
 pub(crate) mod system;
+pub(crate) mod update;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -48,9 +51,11 @@ use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::{
 use nsh_platform_windows::windows::core::{PCWSTR, w};
 use nsh_platform_windows::{AppOptions, AppView, Bundle};
 
+use self::stick_scroll::StickScroller;
+
 use crate::gamepad::{
     BUTTON_A, BUTTON_B, BUTTON_DPAD_DOWN, BUTTON_DPAD_LEFT, BUTTON_DPAD_RIGHT, BUTTON_DPAD_UP,
-    BUTTON_GUIDE, BUTTON_LB, BUTTON_RB, BUTTON_Y, GamepadInput,
+    BUTTON_GUIDE, BUTTON_LB, BUTTON_RB, BUTTON_X, BUTTON_Y, GamepadInput,
 };
 use crate::service::ServiceClient;
 use crate::state::DesktopState;
@@ -147,8 +152,14 @@ pub(crate) fn tick() {
             return false;
         };
         let buttons = panel.input.buttons();
-        // 摇杆已在轮询线程换算成方向键位并入 buttons，与物理方向键走同一条边沿路径。
-        handle_gamepad(buttons, &mut panel.previous, &panel.input, &panel.channel);
+        // 物理按钮走上升沿；摇杆 Y 轴单独走加速度状态机，两者互不干扰。
+        let acted = handle_gamepad(buttons, &mut panel.previous, &panel.input, &panel.channel);
+        let scrolled = panel
+            .scroller
+            .tick(panel.input.scroll_direction(), &panel.channel);
+        if acted || scrolled {
+            input_mode::note_gamepad(&panel.channel);
+        }
         keyboard::poll(&panel.channel);
         CLOSE_REQUESTED.swap(false, Ordering::SeqCst)
     });
@@ -170,6 +181,8 @@ struct Panel {
     channel: HostChannel,
     input: GamepadInput,
     previous: u16,
+    /// 摇杆滚动的加速度状态机，随面板创建/关闭而生灭。
+    scroller: StickScroller,
     com_initialized: bool,
 }
 
@@ -238,6 +251,7 @@ impl Panel {
         // 面板已显示：后台主动拉一次最新数据推给 TSX，建窗路径不被服务调用阻塞。
         bridge::refresh_on_open(client.clone(), channel.clone());
         keyboard::reset();
+        input_mode::reset();
         // 初值含当前键态：唤起面板时仍按着的 Xbox 键必须先松开再按才关闭。
         let previous = input.buttons();
         Ok(Self {
@@ -246,6 +260,7 @@ impl Panel {
             channel,
             input,
             previous,
+            scroller: StickScroller::default(),
             com_initialized,
         })
     }
@@ -369,7 +384,12 @@ fn focus_panel(host: HWND, child: HWND) {
 ///
 /// 所有按钮（含 Xbox）都只认物理上升沿：`previous` 初值含当前键态，
 /// 唤起面板时仍按着的 Xbox 键必须先松开再按才能关闭，双击不会穿透状态机。
-fn handle_gamepad(buttons: u16, previous: &mut u16, input: &GamepadInput, channel: &HostChannel) {
+fn handle_gamepad(
+    buttons: u16,
+    previous: &mut u16,
+    input: &GamepadInput,
+    channel: &HostChannel,
+) -> bool {
     let last = *previous;
     let pressed = |mask: u16| buttons & mask != 0 && last & mask == 0;
     if pressed(BUTTON_GUIDE) {
@@ -378,11 +398,20 @@ fn handle_gamepad(buttons: u16, previous: &mut u16, input: &GamepadInput, channe
         tracing::info!("面板内再次按下 Xbox 键，关闭面板");
         input.suppress_guide_until_release();
         request_close();
-    } else if pressed(BUTTON_B) {
+        *previous = buttons;
+        return false;
+    }
+    // 返回是否产生了实质输入，让 tick 统一刷新输入模式图例。
+    let mut acted = true;
+    if pressed(BUTTON_B) {
         // B：交给 TSX 按页签处理（窗口页关闭窗口，其他页返回）；无响应时仍可关闭面板。
         emit(channel, "back", JsonValue::Null);
     } else if pressed(BUTTON_A) {
         emit(channel, "confirm", JsonValue::Null);
+    } else if pressed(BUTTON_X) {
+        // X：结束进程专用键，进程页对当前选中项执行 kill_process。
+        // 从 A/Enter 确认路径中解耦，避免误触结束进程。
+        emit(channel, "request_kill", JsonValue::Null);
     } else if pressed(BUTTON_Y) {
         // Y：进程页切换「用户 / 全部」，其它页忽略。
         emit(channel, "toggle_filter", JsonValue::Null);
@@ -394,8 +423,11 @@ fn handle_gamepad(buttons: u16, previous: &mut u16, input: &GamepadInput, channe
         emit_nav(channel, -1, 0);
     } else if pressed(BUTTON_DPAD_RIGHT) || pressed(BUTTON_RB) {
         emit_nav(channel, 1, 0);
+    } else {
+        acted = false;
     }
     *previous = buttons;
+    acted
 }
 
 fn emit_nav(channel: &HostChannel, dx: i32, dy: i32) {

@@ -256,7 +256,7 @@ pub fn consume_update_result(state: &SharedUpdateState, path: Option<&PathBuf>) 
         detail
     };
     state.fail(format!(
-        "更新已完成，但服务重新登记失败：{detail}。请在 nsh 面板「管理」页选择「修复服务 / 重新授权」。"
+        "更新已完成，但服务重新登记失败：{detail}。可在管理窗口侧边栏点「安装 / 修复服务」补齐。"
     ));
     true
 }

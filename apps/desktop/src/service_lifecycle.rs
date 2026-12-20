@@ -191,10 +191,13 @@ impl ServiceLifecycleManager {
             state.service_installed,
             "Windows 服务尚未安装，请在 nsh 面板「管理」页选择「修复服务」"
         );
-        ensure!(
-            state.service_binary_matches,
-            "服务版本不匹配，请在 nsh 面板「管理」页选择「修复服务」"
-        );
+        // 版本不匹配不再阻断授权：服务端按映像路径授权并自动刷新哈希，旧版服务
+        // 在兼容模式下仍能应答心跳与管理命令。这里只提醒，让桌面端照常连接。
+        if !state.service_binary_matches {
+            tracing::warn!(
+                "服务二进制版本与桌面端内嵌资源不同，按兼容模式继续；如需一致可在「管理」页修复服务"
+            );
+        }
         if !state.service_running {
             // Login startup must never raise UAC. The service ACL grants the
             // interactive user SERVICE_START, and IPC remains available while
@@ -252,19 +255,17 @@ impl ServiceLifecycleManager {
         Ok(())
     }
 
-    /// Explicit quit asks the service to stop; restart only releases the desktop lease.
-    pub fn shutdown(mut self, stop_service: bool) -> Result<()> {
+    /// 退出只释放桌面端持有的租约，不停止服务。
+    ///
+    /// 服务由 SCM 独立管理，心跳缺失不会让它退出（见服务侧 `lifecycle_monitor`）。
+    /// 显式停止服务只在管理窗口「维护 → 关闭服务」中提权完成，避免退出桌面端
+    /// 连带切断手机远程与安全输入。
+    pub fn shutdown(mut self) -> Result<()> {
         self.stop_signal.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
             worker
                 .join()
                 .map_err(|_| anyhow::anyhow!("服务租约线程异常退出"))?;
-        }
-        if stop_service
-            && self.registered.load(Ordering::Acquire)
-            && let Err(error) = Self::send("shutdown", &AtomicBool::new(false))
-        {
-            tracing::warn!(%error, "停止服务请求失败；服务可能仍在运行");
         }
         Ok(())
     }

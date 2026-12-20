@@ -3,7 +3,7 @@ resolver = "2"
 members = ["apps/desktop", "crates/*", "services/qinglink-service"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 authors = ["fwfx1234"]
 description = "QingLink local-network PC remote control"

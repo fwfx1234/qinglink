@@ -13,6 +13,9 @@ import {
   invoke,
   itemCount,
   initQuick,
+  inputMode,
+  killCurrent,
+  markMouse,
   message,
   powerItems,
   powerRows,
@@ -63,6 +66,7 @@ function gamesTab() {
               selected={tab() === "games" && cursor() === index}
               running={game.running}
               onPress={() => {
+                markMouse();
                 cursor.set(index);
                 if (game.running) void invoke("close", { exe_path: game.exe_path });
                 else void invoke("launch", { id: game.id });
@@ -95,6 +99,7 @@ function windowsTab() {
               selected={tab() === "windows" && cursor() === index}
               running={window.foreground}
               onPress={() => {
+                markMouse();
                 cursor.set(index);
                 void invoke("switch_window", { hwnd: window.hwnd });
               }}
@@ -130,9 +135,9 @@ function processesTab() {
                     subtitle={`PID ${process.pid}`}
                     selected={tab() === "processes" && cursor() === index}
                     onPress={() => {
+                      markMouse();
                       cursor.set(index);
-                      void invoke("kill_process", { pid: process.pid });
-                      void invoke("list_processes");
+                      void killCurrent();
                     }}
                   />
                 );
@@ -163,6 +168,7 @@ function powerTab() {
               title={item.title}
               detail={item.detail}
               onPress={() => {
+                markMouse();
                 cursor.set(index);
                 void confirmCurrent();
               }}
@@ -189,16 +195,16 @@ export function QuickPanel() {
           paddingLeft: 24, paddingRight: 24,
         }}
       >
-        <Header onClose={() => { void invoke("close_panel"); }} />
+        <Header onClose={() => { markMouse(); void invoke("close_panel"); }} />
         <View style={{ height: 1, backgroundColor: C.border, marginTop: 22 }} />
-        <TabBar active={tab()} onSelect={switchTab} />
+        <TabBar active={tab()} onSelect={(next) => { markMouse(); switchTab(next); }} />
         <View style={{ flex: 1, minHeight: 0 }}>
           {tab() === "games" ? gamesTab() : null}
           {tab() === "windows" ? windowsTab() : null}
           {tab() === "processes" ? processesTab() : null}
           {tab() === "power" ? powerTab() : null}
         </View>
-        <Footer message={message()} busy={busy()} />
+        <Footer message={message()} busy={busy()} inputMode={inputMode()} />
       </View>
     </View>
   );

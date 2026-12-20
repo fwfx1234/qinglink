@@ -1,13 +1,14 @@
 /** 完整管理窗口的状态与 host 调用；渲染层在 admin.tsx / admin_*.tsx。 */
 import { host, signal } from "nsh";
 
-export type AdminSection = "overview" | "apps" | "devices" | "logs" | "settings" | "diagnostics";
+export type AdminSection = "overview" | "apps" | "devices" | "logs" | "update" | "settings" | "diagnostics";
 
 export const SECTIONS: AdminSection[] = [
   "overview",
   "apps",
   "devices",
   "logs",
+  "update",
   "settings",
   "diagnostics",
 ];
@@ -16,6 +17,7 @@ export const SECTION_LABEL: Record<AdminSection, string> = {
   apps: "应用与游戏",
   devices: "设备与配对",
   logs: "日志",
+  update: "程序更新",
   settings: "设置",
   diagnostics: "诊断",
 };
@@ -24,12 +26,15 @@ export const SECTION_SUBTITLE: Record<AdminSection, string> = {
   apps: "管理本机游戏与应用：图标、名称、隐藏与增删",
   devices: "已配对设备与等待确认的配对请求",
   logs: "查询本机内存日志并清理",
+  update: "从 GitHub 检查新版本、后台下载并手动安装",
   settings: "开机自启、手柄窗口、保持唤醒与调试日志",
   diagnostics: "链路、服务安装与目录健康检查",
 };
 
 export const section = signal<AdminSection>("overview");
 export const snapshot = signal<any>(null);
+/** 程序更新状态快照：由 update_status 定时拉取，驱动更新页的进度与按钮。 */
+export const update = signal<any>(null);
 export const apps = signal<any>(null);
 export const devices = signal<any>(null);
 export const logs = signal<any>(null);
@@ -134,8 +139,46 @@ export async function reload(): Promise<void> {
     if (value) devices.update(() => value);
     return;
   }
+  if (current === "update") {
+    await loadUpdate();
+    return;
+  }
   const value = await invoke("admin_logs", { offset: 0, limit: 150, search: search() });
   if (value) logs.update(() => value);
+}
+
+/** 拉取一次更新状态快照；不作为 host.call 失败提示的来源，避免轮询刷屏。 */
+export async function loadUpdate(): Promise<void> {
+  const value = await invoke("update_status", undefined, 9000);
+  if (value) update.update(() => value);
+}
+
+/**
+ * 更新页的后台轮询：检查/下载在后端线程进行，前端定时拉取状态反映进度。
+ * 只在 busy 时轮询；稳定态停止，避免常驻定时器。切走分区时由 switchSection 停止。
+ */
+let updatePollTimer: ReturnType<typeof setTimeout> | null = null;
+function pollUpdate(): void {
+  if (updatePollTimer !== null) {
+    clearTimeout(updatePollTimer);
+    updatePollTimer = null;
+  }
+  if (section() !== "update") return;
+  const state = update();
+  if (!state?.busy) return;
+  updatePollTimer = setTimeout(() => {
+    updatePollTimer = null;
+    void loadUpdate().then(() => { pollUpdate(); });
+  }, 500);
+}
+export function scheduleUpdatePoll(): void {
+  pollUpdate();
+}
+function stopUpdatePoll(): void {
+  if (updatePollTimer !== null) {
+    clearTimeout(updatePollTimer);
+    updatePollTimer = null;
+  }
 }
 
 /** 清掉上一条提示后重新加载当前页。 */
@@ -146,17 +189,32 @@ export async function refresh(): Promise<void> {
 }
 
 /** 需要等服务端重新握手后才能读到新状态的动作。 */
-const RECONNECT_ACTIONS = new Set(["repair", "restart_service", "reconnect"]);
+const RECONNECT_ACTIONS = new Set(["repair", "restart_service", "stop_service", "reconnect"]);
 
 /** 给后台重连留一点时间再读取，避免立刻读到旧的未授权/断连缓存。 */
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 400));
 }
 
+/** 程序更新动作：检查/下载在后台派生，安装会退出桌面端，均走独立 host call。 */
+export async function updateAction(name: "check" | "download" | "install"): Promise<void> {
+  message.update(() => "");
+  error.update(() => "");
+  const result = await invoke(`update_${name}`, undefined, name === "install" ? 15000 : 9000);
+  if (result === undefined) return;
+  message.update(() => {
+    if (name === "check") return "已开始检查更新，请稍候…";
+    if (name === "download") return "已开始在后台下载更新…";
+    return "已启动安装，桌面端即将退出并完成更新";
+  });
+  await loadUpdate();
+  scheduleUpdatePoll();
+}
+
 export async function action(name: string, data: Record<string, unknown> = {}): Promise<unknown> {
   message.update(() => "");
   error.update(() => "");
-  const long = name === "repair" || name === "restart_service";
+  const long = name === "repair" || name === "restart_service" || name === "stop_service";
   const result = await invoke("admin_action", { action: name, ...data }, long ? LONG_ACTION_MS : 9000);
   if (result === undefined) return undefined;
   if (typeof result === "string" && result) message.update(() => result);
@@ -169,6 +227,7 @@ export async function action(name: string, data: Record<string, unknown> = {}): 
 
 export function switchSection(next: AdminSection): void {
   if (section() === next) return;
+  stopUpdatePoll();
   section.update(() => next);
   message.update(() => "");
   error.update(() => "");

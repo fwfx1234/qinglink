@@ -149,13 +149,16 @@ main 线程（也是唯一拥有 Windows 消息队列的线程）
 │  列表全部后台拉取，不阻塞建窗
 └─ 管理窗口（`nsh_admin.rs`）：同样非模态，托盘左键或右键菜单打开；与手柄面板共用
    同一份 bundle 与 `pump_messages()`，两窗可同时存在、互不阻塞
-└─ 退出序列（`exit.rs`）：停 IPC worker → 服务租约 → 数据库 → 日志 flush（最后）
+└─ 退出序列（`exit.rs`）：停 IPC worker → 释放服务租约（不停服务）→ 数据库 → 日志 flush（最后）
 
 qinglink-gamepad 线程（1 个）
-└─ 16ms 轮询 XInput：Xbox 键（Guide）上升沿经事件通道交给 main 线程；同时把左右摇杆
-   偏转按 16000 吸附 / 12000 释放的滞回换算成方向键位，与物理按钮位合并后写入共享
-   `GamepadInput` 句柄，供主循环每拍读取。摇杆因此与方向键走同一条上升沿路径（推一下
-   动一格、长按不重复）。DLL 缺失或序号不可用时静默禁用，不阻断启动
+└─ 16ms 轮询 XInput：Xbox 键（Guide）上升沿经事件通道交给 main 线程；物理按钮位写入
+   共享 `GamepadInput` 供主循环按上升沿处理；摇杆 Y 轴单独按 8000 吸附 / 5000 释放的
+   滞回换算成滚动方向（-1/0/+1）写入同一句柄，由面板的加速度状态机每拍读取。摇杆不再
+   伪装成方向键：推一下立即动一格、推住 300ms 后按 150ms→40ms 递减间隔连发（Xbox Fast
+   Scroll / Steam 按住连发手感），左右轴不参与导航（切页签交给 LB/RB）。每根摇杆轴取所有
+   手柄中偏转绝对值最大的值，避免手柄不在首槽位（槽位 0 常被虚拟设备占位）时摇杆恒为
+   中位、完全无响应。DLL 缺失或序号不可用时静默禁用，不阻断启动
 
 qinglink-panel-task（临时，按需）
 └─ 两扇 nsh 窗口的 host.call 各起一个短线程（`spawn_task` 统一用 catch_unwind 兜底，
@@ -170,8 +173,9 @@ qinglink-service-ipc 线程（1 个）
    独立处理线程（见 5.2），慢请求只阻塞它自己
 
 服务租约线程（1 个，ServiceLifecycleManager）
-├─ 启动时准备服务，之后每 2 秒发一次心跳 / 注册父进程
+├─ 启动时准备服务（版本不匹配只提醒、不阻断授权），之后每 2 秒发一次心跳 / 注册父进程
 └─ 失败按指数退避重试（上限 15 秒）；环境受限与协议不匹配各只报一次
+   退出只停租约线程：服务由 SCM 独立管理，不随桌面端退出而停止
 
 临时线程
 ├─ 提权服务操作（阻塞在 UAC 辅助进程上）
@@ -198,8 +202,12 @@ qinglink-service-ipc 线程（1 个）
   返回，主循环每拍调用 `pump_messages()` 派发托盘/窗口消息，再依次 `nsh_panel::tick()`
   与 `nsh_admin::tick()`：前者读取共享 `GamepadInput` 的按钮边沿与 `GetAsyncKeyState`，
   转成**语义 host 事件**推给 TSX：`nav`（dx 切页签 / dy 移光标）、`confirm`（A 确认）、
-  `back`（B 返回/关窗口）。左右摇杆在轮询线程换算成方向键位并入按钮缓存，与物理方向键
-  共用 `pressed()` 上升沿路径，完全等价（XInput 的 Y 轴向上为正 → DPAD_UP）。Xbox 键再次
+  `back`（B 返回/关窗口）、`request_kill`（X 键 / Delete 结束进程，进程页对当前选中项
+  执行 kill_process，与确认键解耦防误触）、`input_mode`（最近输入设备，驱动底部按键图例
+  实时切换手柄/键盘/鼠标文案）。摇杆 Y 轴单独走 `nsh_panel/stick_scroll.rs` 的加速度
+  状态机 `nav`（推一下动一格、推住连续滚动并加速），不与物理方向键共用上升沿；摇杆左右
+  轴不产生导航（切页签交给 LB/RB 与物理方向键左右）。XInput 的 Y 轴向上为正 → 列表上一项。
+  Xbox 键再次
   按下也关闭（`previous` 初值含当前键态，须松开再按），
   关闭后清掉积压事件；窗口过程与后台动作只置位 `CLOSE_REQUESTED`，真正销毁统一在主循环
   的 `tick()` 收口，因此两扇窗口可同时打开，主循环消息泵不会因弹窗暂停。
@@ -241,11 +249,11 @@ apps/desktop/src/
 │   ├── nsh.json         面板元数据与 host 能力声明
 │   ├── App.tsx          入口：按 host.params.mode 分发 QuickPanel / AdminApp
 │   └── src/             types.ts / ui.tsx / quick*.tsx / admin*.tsx（快捷面板、管理窗口与其子页面）
-├── exit.rs              退出序列：停 IPC worker → 服务租约 → 数据库 → 日志 flush
+├── exit.rs              退出序列：停 IPC worker → 释放服务租约（不停服务）→ 数据库 → 日志 flush
 ├── startup_trace.rs     QINGLINK_STARTUP_TRACE 面包屑（`trace_step`）
 ├── self_check.rs        --self-check 诊断：托盘图标像素统计 + 注册结果 + PNG
 ├── preferences.rs       桌面端自己的设置（debug_log 与 panel.gamepad 手柄窗口开关）
-├── service_lifecycle.rs 与服务的租约：注册父进程、心跳、退出时停服务
+├── service_lifecycle.rs 与服务的租约：注册父进程、心跳、退出只释放租约（不停服务）
 ├── input_install.rs     提权辅助进程入口（`--install-input` 分支），与 input_install/ 同目录
 ├── input_install/       安全输入服务的安装/修复/启停（含提权辅助进程）
 ├── service/             命名管道客户端
@@ -273,7 +281,7 @@ apps/desktop/src/
 ├── updater/             自更新执行器（见 9.5）
 │   ├── mod.rs           UpdatePhase 状态机 + 快照视图 + 后台任务调度
 │   ├── github.rs        Releases API 查询与 tag 解析
-│   ├── http.rs          经 PowerShell `Invoke-WebRequest` 的最小 HTTPS GET
+│   ├── http.rs          进程内 WinHTTP 的最小 HTTPS GET（不派生子进程）
 │   ├── checksum.rs      `SHA256SUMS` 解析与校验
 │   ├── download.rs      下载落盘 + 按清单哈希核对
 │   ├── install.rs       触发安装：拉起新副本并请求主循环退出
@@ -581,7 +589,7 @@ QingLink.exe --check-service     # 单独探一次服务命名管道
 | 打开管理窗口 | 打开完整管理窗口；已打开时置前并聚焦 |
 | 重启服务 | 提权重启 `QingLinkService`，结果通过 install-state 事件回流 |
 | 保持唤醒 | 勾选项，经桌面管理 IPC 的 `set_keep_awake` 切换服务进程的开关；勾选状态按管理快照同步 |
-| 退出 | 退出桌面端（并请求服务停止，见 6.4） |
+| 退出 | 退出桌面端，服务继续运行（见 6.4） |
 
 托盘菜单与移动端控制中心的「保持唤醒」是**同一个开关**：由 `QingLinkService` 进程
 用一条常驻线程持有 `SetThreadExecutionState`（系统 + 显示器），状态持久化在服务库
@@ -598,7 +606,11 @@ QingLink.exe --check-service     # 单独探一次服务命名管道
 
 ### 6.4 退出语义
 
-- **退出**：停 IPC worker → 释放服务租约（请求服务停止）→ 关数据库 → flush 日志。
+- **退出**：停 IPC worker → 释放服务租约（**不停止服务**）→ 关数据库 → flush 日志。
+  服务由 SCM 独立管理，心跳缺失不会让它退出，因此退出桌面端后手机远程与安全输入照常可用。
+- **唯一的服务关闭入口**：管理窗口「维护 → 关闭服务」（`admin_action("stop_service")` →
+  `input_install::stop_service_elevated()`），提权经 SCM 停止，会弹 UAC。托盘与管理窗口的
+  退出都不停服务；**停止后手机远程与安全输入不可用，需重启服务恢复**。
 - **托盘「重启服务」**：只提权重启 `QingLinkService`，不替换桌面端进程；桌面端继续持有托盘与面板。
 
 桌面端不再监听 HTTP，因此没有"先回包再退出"的等待窗口。自更新则由新 exe 副本以
@@ -689,10 +701,11 @@ nsh-panel/
 │   ├── ui.tsx        快捷面板无状态 UI 组件（Header / TabBar / Row / ActionRow / SectionTitle / Footer / KeyHints）
 │   ├── quick.tsx     手柄快捷面板渲染层（游戏 / 窗口 / 进程 / 管理四页）
 │   ├── quick_state.ts  快捷面板信号、host 事件与确认动作（含输出通道 / 分辨率分组）
-│   ├── admin.tsx     完整管理窗口骨架：侧边导航、顶栏与概览 / 设置 / 诊断三页
-│   ├── admin_state.ts  管理窗口信号、分页加载、图标拉取与 action 调用
+│   ├── admin.tsx     完整管理窗口骨架：侧边导航、顶栏与概览 / 设置 / 诊断等页
+│   ├── admin_state.ts  管理窗口信号、分页加载、图标拉取、更新轮询与 action 调用
 │   ├── admin_ui.tsx  管理窗口基础组件（Badge / Button / Card / StatCard / DataRow / ToggleRow / AppGlyph 等）
 │   ├── admin_apps.tsx  应用页：分类 / 搜索 / 添加路径 / 详情编辑 / 图标候选
+│   ├── admin_update.tsx 程序更新页：检查 / 下载 / 安装的状态呈现与进度
 │   └── admin_panels.tsx 设备页与日志页
 └── dist/             nsh build 产物：bundle.js、bundle.nshc、capabilities.json、app.json
 ```
@@ -731,8 +744,9 @@ view.load(bundle.into());
 （魔数 `00 00 01 00`）经 `base64_image_to_icon_base64` 解码转成 PNG，失败时保留
 `data:image/x-icon` 兜底。缓存按游戏 id 与 `icon_updated_at`、窗口/进程按 exe 路径进行。
 
-`nsh.json` 当前声明的 host 能力共 29 项：基础面板与系统动作、`admin_snapshot` / `admin_apps` /
+`nsh.json` 当前声明的 host 能力共 32 项：基础面板与系统动作、`admin_snapshot` / `admin_apps` /
 `admin_app_icons` / `admin_icon_candidates` / `admin_devices` / `admin_logs` / `admin_action`，
+程序更新 `update_status` / `update_check` / `update_download` / `update_install`，
 以及媒体控制 `get_audio_outputs` / `cycle_audio_output` / `get_displays` / `cycle_display_mode`。
 
 **图标载荷预算与服务端一致**：规范化与协议共用 `MAX_ICON_BYTES = 40 KiB`（解码后；base64
@@ -755,18 +769,28 @@ view.load(bundle.into());
 交互同时支持手柄、键盘与鼠标：
 
 - **手柄**：主循环每拍（`nsh_panel::tick`）读共享 XInput 缓存并转成语义事件：LB/RB 切页签、
-  方向键移动自绘光标、A 确认、B 返回 / 关窗口、Xbox 键关闭、Y 切进程筛选。所有按钮只认
-  物理上升沿，`previous` 初次采样含当前键态；Guide 键锁存到物理松开，`clear_pending()`
-  排空积压事件，避免“关闭后立刻重新打开”。**左右摇杆**与方向键功能等价：在轮询线程按
-  16000 吸附 / 12000 释放的滞回换算成方向键位，并入同一份按钮缓存后由 `pressed()` 处理，
-  因此推一下移动一格、长按不重复、回中后再推才再次触发；两根摇杆取偏转更大的一根，X 轴
-  右为 DPAD_RIGHT、Y 轴上（XInput 正值）为 DPAD_UP，不叠加方向。手柄窗口开关关闭时，
-  Xbox 键不再唤起面板（管理窗口仍可由托盘打开）。
+  方向键移动自绘光标、A 确认、B 返回 / 关窗口、Y 切进程筛选、**X 结束进程**（进程页当前
+  选中项，`request_kill` 事件，与确认键解耦防误触）、Xbox 键关闭。所有按钮只认物理上升沿，
+  `previous` 初次采样含当前键态；Guide 键锁存到物理松开，`clear_pending()` 排空积压事件，
+  避免“关闭后立刻重新打开”。**摇杆只做列表上下滚动**：在轮询线程按 8000 吸附 / 5000
+  释放的滞回把 Y 轴换算成滚动方向（-1/0/+1），两根摇杆取 Y 偏转更大者、每根轴取所有手柄
+  中偏转最大者（防止手柄不在首槽位时摇杆失效）；XInput 的 Y 轴向上为正 → 列表上一项。
+  方向交给 `nsh_panel/stick_scroll.rs` 每拍驱动：**推一下立即动一格**（即时反馈），**推住
+  300ms 后开始连发**，间隔从 150ms 按 0.82 衰减到最快 40ms（约 25 格/秒，对标 Xbox Fast
+  Scroll / Steam Input 按住连发），方向反转或回中即重置计时、再次推动重新从"立即一格"开始。
+  物理方向键仍走上升沿（推一下动一格），摇杆左右轴不产生导航——切页签统一交给 LB/RB 与
+  方向键左右，符合业界"摇杆滚列表、肩键切页"的惯例。手柄窗口开关关闭时，Xbox 键不再唤起
+  面板（管理窗口仍可由托盘打开）。
 - **键盘**：`nsh_panel/keyboard.rs` 在同一个 `tick` 里用 `GetAsyncKeyState` 轮询方向键 / Tab /
-  Enter / Esc / Y 的上升沿，映射为与手柄同一套 `nav` / `confirm` / `back` /
-  `toggle_filter` 事件；建窗时 `keyboard::reset()` 以当前按下键为基线，不从历史按键触发。
+  Enter / Esc / Y / Delete 的上升沿，映射为与手柄同一套 `nav` / `confirm` / `back` /
+  `toggle_filter` / `request_kill`（Delete 结束进程）事件；建窗时 `keyboard::reset()` 以当前
+  按下键为基线，不从历史按键触发。
 - **鼠标**：`Row`、`TabBar`、`Header` 关闭按钮与 `ActionRow` 均可直接点击，点击即执行
-  对应确认 / 切页 / 关闭动作。
+  对应确认 / 切页 / 关闭动作；进程页点击选中项同样结束进程（复用 `killCurrent`）。
+- **按键图例实时切换**：手柄、键盘、鼠标三类输入在产生语义事件时都调用
+  `set_input_mode(channel, mode)`，后端仅在设备切换时推 `input_mode` 事件；前端 `Footer`
+  据此实时显示对应文案（手柄 A/X/B、键盘 Enter/Delete/Esc、鼠标点击）。面板打开时
+  `reset_input_mode()` 把后端基线清零，确保首次真实输入必定刷新一次图例。
 
 媒体控制由 `nsh_panel/media.rs` 的 host handler 实现：`get_audio_outputs` / `get_displays`
 主动推送当前输出通道与显示器模式快照；`cycle_audio_output` 在枚举到的输出设备中把
@@ -782,17 +806,19 @@ view.load(bundle.into());
 `focus_existing()`：恢复显示、`AllowSetForegroundWindow` + `SetForegroundWindow` 并把
 焦点交给子 `AppView` 窗口。
 
-界面采用左侧 200px 导航（带图标的六个分区）加右侧滚动内容区：概览 / 应用 / 设备 / 日志 /
-设置 / 诊断。概览展示服务与链路状态、目录统计、待配对卡片、安装与修复；应用页支持
+界面采用左侧 200px 导航（带图标的七个分区）加右侧滚动内容区：概览 / 应用 / 设备 / 日志 /
+程序更新 / 设置 / 诊断。概览展示服务与链路状态、目录统计、待配对卡片、安装与修复；应用页支持
 「游戏 / 应用」分类筛选、搜索、添加应用路径、重命名、隐藏、常用、置顶、刷新图标、
 从候选图标（`ListAppIcons`，含 ICO 文件）中指定、启动与删除；设备页展示已配对设备并支持
-撤销与取消配对，待确认配对显示 PIN；日志页支持搜索、查询与清空内存日志。设置页的
+撤销与取消配对，待确认配对显示 PIN；日志页支持搜索、查询与清空内存日志；程序更新页
+展示当前/最新版本、更新说明、下载进度与错误，提供检查/下载/安装按钮（见 §9.5）。设置页的
 开机自启（注册表）、手柄窗口（持久化偏好，关闭后 Xbox 键不再唤起手柄面板）、保持唤醒
 （服务进程）、调试日志（持久化偏好）与诊断页的重启服务、安装状态均通过 `admin_bridge.rs`
 的 host handler 完成：
 
 `admin_snapshot` / `admin_apps` / `admin_app_icons` / `admin_icon_candidates` /
-`admin_devices` / `admin_logs` / `admin_action`。`admin_action` 把具体动作转交
+`admin_devices` / `admin_logs` / `admin_action` / `update_status` / `update_check` /
+`update_download` / `update_install`。`admin_action` 把具体动作转交
 `nsh_panel/admin_actions.rs` 的 `run_action`；`admin_app_icons` 按
 `{id, has_icon, icon_updated_at}` 取最多 100 条有图标的条目，用 6 个线程并发调用
 `games::fetch_icon` 返回 `icons` 映射（原串行实现单条最多 2 秒，叠起来超过前端 15 秒
@@ -802,8 +828,8 @@ view.load(bundle.into());
 
 `admin_snapshot` 对服务端只做短超时读取并降级：`GetSnapshot` / `GetCatalogStats`
 失败时对应字段为 `null`、原因写入 `remote_error`，本机设置、安装状态与日志统计照常
-返回，窗口不会停在“正在读取服务状态…”。界面侧概览 / 应用 / 设备 / 日志 / 设置 /
-诊断各页在首次加载失败时展示 `LoadState` 错误态，已有内容加载失败时展示 `ErrorBanner`，
+返回，窗口不会停在“正在读取服务状态…”。界面侧概览 / 应用 / 设备 / 日志 / 程序更新 /
+设置 / 诊断各页在首次加载失败时展示 `LoadState` 错误态，已有内容加载失败时展示 `ErrorBanner`，
 两者只保留“重新读取”；**安装 / 修复服务的入口全窗口唯一，常驻左侧边栏**
 （`admin_action("repair")`），不依赖任何服务数据。因此服务未授权、旧版或离线时，
 侧边栏入口始终可见可用，而不是只显示空页。
@@ -840,11 +866,11 @@ view.load(bundle.into());
 → Preferences 读取 → 应用调试日志级别（保持唤醒不再走偏好）
 → ServiceRuntime（IPC 线程）
 → 设置镜像（autostart 读注册表；保持唤醒初值 false，等管理快照同步）
-→ 桌面状态装配（设置镜像 + 安全输入安装状态；消费自更新结果文件）
+→ 桌面状态装配（设置镜像 + 安全输入安装状态 + 更新状态；消费自更新结果文件，无失败则后台检查更新）
 → 托盘创建（NIM_ADD 被拒后：可恢复则定时重试，完整性级别不匹配则立刻报错并提示按 Xbox 键）
 → 配对提示窗口创建（失败则记录警告，桌面端没有 PIN 展示入口）
 → 手柄 Xbox 键监听启动（失败只降级为"快捷键不可用"，不影响启动）
-→ 服务租约线程（准备服务并开始心跳，不提权；管道被环境拒绝时明确说明原因）
+→ 服务租约线程（准备服务并开始心跳，不提权；版本不匹配只提醒不阻断；管道被环境拒绝时明确说明原因）
 → 主循环
 ```
 
@@ -950,9 +976,14 @@ releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌
 桌面端只查 GitHub；移动端并发查 GitHub 与 Gitee（同 tag、同文件名，Gitee 流水线只做
 搬运），单渠道失败降级，版本相同优先可安装者、再优先 Gitee，下载与校验回到命中渠道。
 
-桌面端没有自动检查、界面下载与状态推送：浏览器管理端删除后这些入口一并移除。当前桌面端
-只保留**替换执行器**——用户手动下载新 `QingLink.exe` 后，由新副本以 `--self-update` 启动
-独立进程完成替换：
+桌面端在管理窗口「程序更新」页提供完整的检查/下载/安装入口（见 17.9 节界面分区）：
+`nsh_panel/update.rs` 复用 `updater/` 的 GitHub 查询、清单校验与下载模块，状态写入
+`DesktopState::update`（`SharedUpdateState`），前端经 `update_status` 轮询进度，
+`update_check` / `update_download` / `update_install` 三个动作分别派生后台线程。启动阶段
+`bootstrap` 自动检查一次；发现新版本即自动下载并校验，停在 `ready` 等待用户手动安装。
+安装刻意不自动执行——它会退出桌面端并要求 UAC，必须是一次明确的用户操作。
+
+安装触发后由新 exe 副本以 `--self-update` 启动独立进程完成替换：
 
 1. 新 exe 副本等旧进程退出 → 用自身覆盖目标路径。
 2. **尽力提权刷新服务二进制**：成功则同步更新内嵌服务；失败（用户取消 UAC / 受限会话）
@@ -961,20 +992,23 @@ releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌
 3. 拉起新进程。替换必须由另一个进程完成（Windows 无法覆盖运行中的 exe），执行器逻辑
    已编译进桌面端本体，不再单独发布更新器 exe。
 4. 结果经 `--result` 文件回传：先写结果再拉起，新进程在 `bootstrap` 阶段消费该文件，
-   失败原因写入日志。服务二进制未刷新时可在管理窗口点侧边栏「安装 / 修复服务」补装。
+   失败原因写入 `SharedUpdateState` 供更新页展示；服务二进制未刷新时可在管理窗口点
+   侧边栏「安装 / 修复服务」补装。
 
-`updater/` 里的 GitHub 查询、清单校验与下载模块仍保留为自更新工具链，但没有 UI 调用者。
+下载用 **进程内 WinHTTP**（`windows` crate 的 `Win32_Networking_WinHttp`）而非引入 HTTP client
+crate 或派生子进程：本项目是纯 Windows 程序，reqwest 会为 wasm 目标拖进用不到的依赖
+（web-sys 等），在受限网络下拉不下来。WinHTTP 随系统自带、自动遵循系统代理与 TLS
+（Schannel），全程无子进程、无闪窗。
 
-下载用 PowerShell `Invoke-WebRequest` 而非引入 HTTP client crate：本项目是纯 Windows
-程序，reqwest 会为 wasm 目标拖进用不到的依赖（web-sys 等），在受限网络下拉不下来；
-PowerShell 随系统自带、自动遵循代理与 TLS，配合 `-NoProfile -NonInteractive` 与
-`CREATE_NO_WINDOW` 做到无闪窗、无交互卡死。
+早期版本曾借 `powershell.exe -Command Invoke-WebRequest` 下载，但在装有 HIPS 类安全软件
+（如火绒）的机器上会被拦：桌面程序派生 PowerShell 执行网络请求时，子进程以退出码 5 静默
+退出、stderr 为空（手动终端执行却正常），"检查更新"因此恒失败。改 WinHTTP 后彻底规避此
+类进程派生拦截。请求开启 `WINHTTP_OPTION_REDIRECT_POLICY_DEFAULT` 跟随 GitHub→CDN 的重定向
+（禁止 HTTPS→HTTP 降级），显式带 `User-Agent`（GitHub API 要求），并检查 HTTP 状态码，
+4xx/5xx 直接失败以免把错误页当更新文件写入。`update.rs` 的 fail 分支记日志，失败原因可见。
 
-响应体一律 `-OutFile` 落盘再用 Rust 读回，不读 PowerShell 的 stdout：`Invoke-WebRequest`
-只在 Content-Type 属文本/JSON/XML 时把 `.Content` 当字符串，而 release 上的 `SHA256SUMS`
-是 `application/octet-stream`，`.Content` 会是 `[byte[]]`，输出到 stdout 就变成"每行一个
-十进制字节值"，清单行格式随之丢失（表现为"无效哈希：98"这种数字）。`http::get_text`
-因此走临时文件（`%TEMP%\qinglink-<pid>-<纳秒>-<序号>.tmp`），用完即删。
+响应体一律落盘再用 Rust 读回：`http::get_text` 走临时文件
+（`%TEMP%\qinglink-<pid>-<纳秒>-<序号>.tmp`），按 UTF-8 读回后即删，避免编码转换歧义。
 
 移动端流程：设置页「检查更新」进入独立页面；双渠道并发查询后，Android 从命中渠道下载
 APK 并校验后经 `PackageInstaller` 安装（`InstallChannel.kt`，需 `REQUEST_INSTALL_PACKAGES`），
@@ -985,10 +1019,12 @@ APK 并校验后经 `PackageInstaller` 安装（`InstallChannel.kt`，需 `REQUE
 ## 10. 安全边界
 
 - 桌面端不监听任何 HTTP 端口；唯一管理通道是授权命名管道。服务端核对三项身份：管道
-  DACL（SYSTEM / 管理员 / 交互用户）、会话 SID 与交互会话、进程映像路径与登记路径一致。
-  哈希（`trusted-desktop.json`）不再是硬身份凭据：上述三项通过后，哈希失配由服务以
-  LocalSystem 权限原子重写登记文件自行刷新，因此重新打包 / 自升级后首连即恢复授权，
-  无需再提权重装。真正的安全边界是前三项，未放宽。
+  DACL（SYSTEM / 管理员 / 交互用户）、会话 SID 与交互会话、令牌用户属于该会话用户。
+  映像路径与哈希（`trusted-desktop.json`）都不再是硬身份凭据：只要 DACL + 会话 SID +
+  令牌用户三项通过，路径或哈希失配只记提醒，由服务以 LocalSystem 权限原子重写登记文件
+  刷新为当前实际映像，因此重新打包 / 自升级 / 换位置启动后首连即恢复授权，无需提权重装。
+  服务二进制版本与桌面端内嵌资源不一致时同样只记提醒、按兼容模式授权（旧版服务仍能应答
+  心跳与管理命令），不作为拒绝条件。真正的安全边界是 DACL + 会话 SID + 令牌用户三项，未放宽。
 - 业务数据（`qinglink.db`、`config\`）的 ACL 只给 SYSTEM 与管理员，普通用户进程无法
   绕过服务改写；`logs\` 子树额外给普通用户只读，那只是诊断文本，不含业务状态。
 - 管道请求由服务端做桌面身份校验（`authorization::desktop`，核对会话与令牌完整性）。

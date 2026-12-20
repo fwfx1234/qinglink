@@ -167,6 +167,34 @@ pub(crate) fn attach_admin_handlers(
         let state = Arc::clone(&state);
         move |data| admin_actions::run_action(&client, &state, data)
     });
+
+    // 程序更新：状态快照 + 检查/下载/安装三个动作。检查与下载在后台线程进行，
+    // register 的 task 只负责派生，立即返回，前端靠轮询 update_status 跟进进度。
+    register(channel, "update_status", {
+        let update = state.update.clone();
+        move |_| {
+            serde_json::to_value(super::update::status(&update))
+                .map_err(|error| format!("更新状态编码失败：{error}"))
+        }
+    });
+    register(channel, "update_check", {
+        let update = state.update.clone();
+        move |_| {
+            super::update::check(update.clone());
+            Ok(JsonValue::Null)
+        }
+    });
+    register(channel, "update_download", {
+        let update = state.update.clone();
+        move |_| {
+            super::update::download(update.clone());
+            Ok(JsonValue::Null)
+        }
+    });
+    register(channel, "update_install", {
+        let update = state.update.clone();
+        move |_| super::update::install(update.clone()).map(|()| JsonValue::Null)
+    });
 }
 
 /// 概览与设置/诊断共用的一份快照：本地设置镜像 + 服务状态 + 远端 snapshot。

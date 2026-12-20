@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::input_install::SharedInputInstallState;
 use crate::logging::LogSystem;
 use crate::preferences::Preferences;
+use crate::updater::SharedUpdateState;
 
 /// 桌面端设置镜像。
 ///
@@ -76,6 +77,8 @@ pub struct DesktopState {
     pub logs: Arc<LogSystem>,
     /// 桌面端持久化偏好（调试日志开关）。
     pub preferences: Preferences,
+    /// 自更新状态：检查/下载/安装的进度与错误，供管理窗口「更新」页读取。
+    pub update: SharedUpdateState,
 }
 
 impl std::fmt::Debug for DesktopState {
@@ -92,12 +95,14 @@ impl DesktopState {
         install_state: SharedInputInstallState,
         logs: Arc<LogSystem>,
         preferences: Preferences,
+        update: SharedUpdateState,
     ) -> Self {
         Self {
             settings,
             install_state,
             logs,
             preferences,
+            update,
         }
     }
 }

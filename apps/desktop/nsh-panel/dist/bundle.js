@@ -14,6 +14,7 @@ const SECTIONS = [
 	"apps",
 	"devices",
 	"logs",
+	"update",
 	"settings",
 	"diagnostics"
 ];
@@ -22,6 +23,7 @@ const SECTION_LABEL = {
 	apps: "应用与游戏",
 	devices: "设备与配对",
 	logs: "日志",
+	update: "程序更新",
 	settings: "设置",
 	diagnostics: "诊断"
 };
@@ -30,11 +32,14 @@ const SECTION_SUBTITLE = {
 	apps: "管理本机游戏与应用：图标、名称、隐藏与增删",
 	devices: "已配对设备与等待确认的配对请求",
 	logs: "查询本机内存日志并清理",
+	update: "从 GitHub 检查新版本、后台下载并手动安装",
 	settings: "开机自启、手柄窗口、保持唤醒与调试日志",
 	diagnostics: "链路、服务安装与目录健康检查"
 };
 const section = signal("overview");
 const snapshot = signal(null);
+/** 程序更新状态快照：由 update_status 定时拉取，驱动更新页的进度与按钮。 */
+const update = signal(null);
 const apps = signal(null);
 const devices = signal(null);
 const logs = signal(null);
@@ -140,12 +145,49 @@ async function reload() {
 		if (value) devices.update(() => value);
 		return;
 	}
+	if (current === "update") {
+		await loadUpdate();
+		return;
+	}
 	const value = await invoke$1("admin_logs", {
 		offset: 0,
 		limit: 150,
 		search: search()
 	});
 	if (value) logs.update(() => value);
+}
+/** 拉取一次更新状态快照；不作为 host.call 失败提示的来源，避免轮询刷屏。 */
+async function loadUpdate() {
+	const value = await invoke$1("update_status", void 0, 9e3);
+	if (value) update.update(() => value);
+}
+/**
+* 更新页的后台轮询：检查/下载在后端线程进行，前端定时拉取状态反映进度。
+* 只在 busy 时轮询；稳定态停止，避免常驻定时器。切走分区时由 switchSection 停止。
+*/
+let updatePollTimer = null;
+function pollUpdate() {
+	if (updatePollTimer !== null) {
+		clearTimeout(updatePollTimer);
+		updatePollTimer = null;
+	}
+	if (section() !== "update") return;
+	if (!update()?.busy) return;
+	updatePollTimer = setTimeout(() => {
+		updatePollTimer = null;
+		loadUpdate().then(() => {
+			pollUpdate();
+		});
+	}, 500);
+}
+function scheduleUpdatePoll() {
+	pollUpdate();
+}
+function stopUpdatePoll() {
+	if (updatePollTimer !== null) {
+		clearTimeout(updatePollTimer);
+		updatePollTimer = null;
+	}
 }
 /** 清掉上一条提示后重新加载当前页。 */
 async function refresh() {
@@ -157,16 +199,30 @@ async function refresh() {
 const RECONNECT_ACTIONS = /* @__PURE__ */ new Set([
 	"repair",
 	"restart_service",
+	"stop_service",
 	"reconnect"
 ]);
 /** 给后台重连留一点时间再读取，避免立刻读到旧的未授权/断连缓存。 */
 function settle() {
 	return new Promise((resolve) => setTimeout(resolve, 400));
 }
+/** 程序更新动作：检查/下载在后台派生，安装会退出桌面端，均走独立 host call。 */
+async function updateAction(name) {
+	message$1.update(() => "");
+	error.update(() => "");
+	if (await invoke$1(`update_${name}`, void 0, name === "install" ? 15e3 : 9e3) === void 0) return;
+	message$1.update(() => {
+		if (name === "check") return "已开始检查更新，请稍候…";
+		if (name === "download") return "已开始在后台下载更新…";
+		return "已启动安装，桌面端即将退出并完成更新";
+	});
+	await loadUpdate();
+	scheduleUpdatePoll();
+}
 async function action(name, data = {}) {
 	message$1.update(() => "");
 	error.update(() => "");
-	const long = name === "repair" || name === "restart_service";
+	const long = name === "repair" || name === "restart_service" || name === "stop_service";
 	const result = await invoke$1("admin_action", {
 		action: name,
 		...data
@@ -180,6 +236,7 @@ async function action(name, data = {}) {
 }
 function switchSection(next) {
 	if (section() === next) return;
+	stopUpdatePoll();
 	section.update(() => next);
 	message$1.update(() => "");
 	error.update(() => "");
@@ -1305,6 +1362,203 @@ function appsPage() {
 }
 
 //#endregion
+//#region src/admin_update.tsx
+function SectionLabel$1(props) {
+	return (() => {
+		const __nsh_hv0 = element("text");
+		bindProp(__nsh_hv0, "style", () => ({
+			color: ADMIN_C.muted,
+			fontSize: 12,
+			marginBottom: 8
+		}));
+		insert(__nsh_hv0, () => props.text);
+		return __nsh_hv0;
+	})();
+}
+/** 更新阶段的中文标签与色调。 */
+function updatePhase(phase) {
+	switch (phase) {
+		case "up_to_date": return {
+			label: "已是最新",
+			tone: "success"
+		};
+		case "available": return {
+			label: "发现新版本",
+			tone: "accent"
+		};
+		case "checking": return {
+			label: "正在检查",
+			tone: "gold"
+		};
+		case "downloading": return {
+			label: "正在下载",
+			tone: "gold"
+		};
+		case "ready": return {
+			label: "已就绪，可安装",
+			tone: "success"
+		};
+		case "installing": return {
+			label: "正在安装",
+			tone: "gold"
+		};
+		case "error": return {
+			label: "出错",
+			tone: "danger"
+		};
+		default: return {
+			label: "未检查",
+			tone: "muted"
+		};
+	}
+}
+/** 人类可读的字节数。 */
+function bytes(value) {
+	if (!Number.isFinite(value) || value <= 0) return "—";
+	if (value < 1048576) return `${(value / 1024).toFixed(1)} KB`;
+	return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+function updatePage() {
+	const state = update();
+	const phase = updatePhase(state?.phase ?? "idle");
+	const busy = Boolean(state?.busy);
+	const canCheck = !busy;
+	const canDownload = !busy && state?.phase === "available";
+	const canInstall = !busy && state?.phase === "ready";
+	return (() => {
+		const __nsh_hv1 = element("scroll");
+		prop(__nsh_hv1, "style", { flex: 1 });
+		insert(__nsh_hv1, [component(ErrorBanner, {
+			get text() {
+				return error();
+			},
+			onRetry: () => {
+				refresh();
+			}
+		}), component(Card, {
+			title: "程序更新",
+			subtitle: "从 GitHub Releases 检查新版本，后台下载并手动安装",
+			get children() {
+				return [
+					(() => {
+						const __nsh_hv2 = element("view");
+						prop(__nsh_hv2, "style", {
+							flexDirection: "row",
+							alignItems: "center",
+							gap: 10,
+							marginBottom: 12
+						});
+						insert(__nsh_hv2, [component(Badge, {
+							get label() {
+								return phase.label;
+							},
+							get tone() {
+								return phase.tone;
+							}
+						}), () => busy ? component(Badge, {
+							label: "处理中…",
+							tone: "gold"
+						}) : null]);
+						return __nsh_hv2;
+					})(),
+					component(DataRow, {
+						label: "当前版本",
+						get value() {
+							return state?.current_version ?? "—";
+						}
+					}),
+					component(DataRow, {
+						label: "最新版本",
+						get value() {
+							return state?.latest_version ?? "—";
+						}
+					}),
+					component(DataRow, {
+						label: "更新说明",
+						get value() {
+							return state?.notes || "—";
+						}
+					}),
+					() => state?.phase === "downloading" ? (() => {
+						const __nsh_hv3 = element("view");
+						prop(__nsh_hv3, "style", { marginTop: 12 });
+						const __nsh_hv4 = element("view");
+						bindProp(__nsh_hv4, "style", () => ({
+							height: 8,
+							borderRadius: 4,
+							backgroundColor: ADMIN_C.surfaceAlt,
+							marginTop: 8,
+							overflow: "hidden"
+						}));
+						const __nsh_hv5 = element("view");
+						bindProp(__nsh_hv5, "style", () => ({
+							height: 8,
+							borderRadius: 4,
+							backgroundColor: ADMIN_C.accent,
+							width: `${state?.progress ?? 0}%`
+						}));
+						append(__nsh_hv4, __nsh_hv5);
+						append(__nsh_hv3, __nsh_hv4);
+						insert(__nsh_hv3, component(DataRow, {
+							label: "下载进度",
+							get value() {
+								return `${state?.progress ?? 0}% · ${bytes(state?.downloaded_bytes ?? 0)} / ${bytes(state?.total_bytes ?? 0)}`;
+							}
+						}), __nsh_hv4);
+						return __nsh_hv3;
+					})() : null,
+					() => state?.error ? component(DataRow, {
+						label: "最近错误",
+						get value() {
+							return state.error;
+						},
+						tone: "danger"
+					}) : null,
+					component(RowActions, {
+						style: { marginTop: 14 },
+						get children() {
+							return [
+								component(Button, {
+									label: "检查更新",
+									kind: "primary",
+									disabled: !canCheck,
+									onPress: () => {
+										updateAction("check");
+									}
+								}),
+								component(Button, {
+									label: "下载更新",
+									disabled: !canDownload,
+									onPress: () => {
+										updateAction("download");
+									}
+								}),
+								component(Button, {
+									label: "立即安装",
+									kind: "danger",
+									disabled: !canInstall,
+									onPress: () => {
+										updateAction("install");
+									}
+								}),
+								component(Button, {
+									label: "刷新状态",
+									onPress: () => {
+										loadUpdate();
+									}
+								})
+							];
+						}
+					}),
+					component(SectionLabel$1, { text: "检查到新版本后自动在后台下载并校验；下载完成后由你手动点「立即安装」。安装会退出桌面端、替换程序并自动重新登记服务。" })
+				];
+			}
+		})]);
+		return __nsh_hv1;
+	})();
+}
+
+//#endregion
 //#region src/admin_panels.tsx
 function DeviceRow(props) {
 	const device = props.device;
@@ -1682,6 +1936,7 @@ const SECTION_GLYPH = {
 	apps: "▦",
 	devices: "◉",
 	logs: "≡",
+	update: "⇧",
 	settings: "⚙",
 	diagnostics: "✦"
 };
@@ -2272,10 +2527,17 @@ function settings() {
 			}),
 			component(Card, {
 				title: "维护",
-				subtitle: "重启服务会触发管理员权限提示（UAC）",
+				subtitle: "关闭 / 重启服务会触发管理员权限提示（UAC）",
 				get children() {
 					return [component(RowActions, { get children() {
 						return [
+							component(Button, {
+								label: "关闭服务",
+								kind: "danger",
+								onPress: () => {
+									action("stop_service");
+								}
+							}),
 							component(Button, {
 								label: "重启服务",
 								onPress: () => {
@@ -2296,7 +2558,7 @@ function settings() {
 								}
 							})
 						];
-					} }), component(SectionLabel, { text: "退出桌面端会关闭托盘图标并停止本机管理界面；安全输入服务是否继续由服务进程决定。" })];
+					} }), component(SectionLabel, { text: "退出桌面端只关闭托盘与管理界面，服务继续运行；服务仅在「关闭服务」中手动停止，关闭后手机远程与安全输入将不可用。" })];
 				}
 			})
 		]);
@@ -2500,6 +2762,7 @@ function content() {
 	if (current === "apps") return appsPage();
 	if (current === "devices") return devicesPage();
 	if (current === "logs") return logsPage();
+	if (current === "update") return updatePage();
 	if (current === "settings") return settings();
 	if (current === "diagnostics") return diagnostics();
 	return overview();
@@ -2883,9 +3146,15 @@ function ActionRow(props) {
 		return __nsh_hv31;
 	})();
 }
+/** 按键图例：随最近一次输入设备（手柄 / 键盘 / 鼠标）实时切换文案。 */
+function keyHints(mode) {
+	if (mode === "keyboard") return "方向键 选择 · Enter 确认 · Delete 结束进程 · Esc 返回 · Tab 切页 · Y 筛选";
+	if (mode === "mouse") return "点击 选择/执行 · 进程页点选后按 X 或 Delete 结束进程";
+	return "摇杆 滚动(推住加速) · 方向键 选择/切页 · A 确认 · X 结束进程 · B 返回 · LB/RB 切页 · Y 筛选";
+}
 /** 底部固定高度区域：提示条与按键图例共用同一块高度，避免打开时上下跳动。 */
 function Footer(props) {
-	const text$1 = props.message || (props.busy ? "处理中…" : "");
+	const text = props.message || (props.busy ? "处理中…" : "");
 	return (() => {
 		const __nsh_hv37 = element("view");
 		prop(__nsh_hv37, "style", {
@@ -2898,15 +3167,15 @@ function Footer(props) {
 			borderRadius: 8,
 			paddingHorizontal: 12,
 			justifyContent: "center",
-			backgroundColor: text$1 ? C.goldSoft : "transparent"
+			backgroundColor: text ? C.goldSoft : "transparent"
 		}));
-		insert(__nsh_hv38, () => text$1 ? (() => {
+		insert(__nsh_hv38, () => text ? (() => {
 			const __nsh_hv39 = element("text");
 			bindProp(__nsh_hv39, "style", () => ({
 				color: C.gold,
 				fontSize: 12
 			}));
-			insert(__nsh_hv39, text$1);
+			insert(__nsh_hv39, text);
 			return __nsh_hv39;
 		})() : null);
 		const __nsh_hv40 = element("view");
@@ -2927,18 +3196,16 @@ function Footer(props) {
 			color: C.faint,
 			fontSize: 11
 		}));
-		const __nsh_hv43 = text("鼠标点击 · 方向键/摇杆 选择 · A/Enter 确认 · B/Esc 返回 · Tab/LB/RB 切页 · Y 筛选");
-		append(__nsh_hv42, __nsh_hv43);
-		const __nsh_hv44 = element("text");
-		bindProp(__nsh_hv44, "style", () => ({
+		insert(__nsh_hv42, () => keyHints(props.inputMode));
+		const __nsh_hv43 = element("text");
+		bindProp(__nsh_hv43, "style", () => ({
 			color: C.accentDim,
 			fontSize: 11,
 			fontWeight: "bold"
 		}));
-		const __nsh_hv45 = text("XBOX 关闭");
-		append(__nsh_hv44, __nsh_hv45);
+		insert(__nsh_hv43, () => props.inputMode === "keyboard" ? "ESC 关闭" : "XBOX 关闭");
 		append(__nsh_hv41, __nsh_hv42);
-		append(__nsh_hv41, __nsh_hv44);
+		append(__nsh_hv41, __nsh_hv43);
 		append(__nsh_hv37, __nsh_hv38);
 		append(__nsh_hv37, __nsh_hv40);
 		append(__nsh_hv37, __nsh_hv41);
@@ -2963,6 +3230,19 @@ const cursor = signal(0);
 const message = signal("");
 const busy = signal(false);
 const processFilter = signal("user");
+const inputMode = signal("gamepad");
+/** 鼠标点击列表/页签时由渲染层调用，把手柄图例切成鼠标文案。 */
+function markMouse() {
+	if (inputMode() !== "mouse") inputMode.update(() => "mouse");
+}
+/** 进程页对当前选中项执行结束进程；供 X 键 / Delete / 鼠标点击复用。 */
+async function killCurrent() {
+	if (tab() !== "processes") return;
+	const process = activeProcesses()[cursor()];
+	if (!process) return;
+	await invoke("kill_process", { pid: process.pid });
+	await invoke("list_processes");
+}
 const gameRows = [];
 const windowRows = [];
 const processRows = [];
@@ -3125,10 +3405,7 @@ async function confirmCurrent() {
 		return;
 	}
 	if (current === "processes") {
-		const process = activeProcesses()[cursor()];
-		if (!process) return;
-		await invoke("kill_process", { pid: process.pid });
-		await invoke("list_processes");
+		message.update(() => "按 X / Delete 结束选中的进程");
 		return;
 	}
 	const index = cursor();
@@ -3187,6 +3464,12 @@ function initQuick() {
 	});
 	host.on("message", (data) => {
 		if (typeof data === "string") message.update(() => data);
+	});
+	host.on("input_mode", (data) => {
+		if (data === "gamepad" || data === "keyboard" || data === "mouse") inputMode.update(() => data);
+	});
+	host.on("request_kill", () => {
+		killCurrent();
 	});
 	host.on("back", () => {
 		if (tab() === "windows") {
@@ -3299,6 +3582,7 @@ function gamesTab() {
 					return game.running;
 				},
 				onPress: () => {
+					markMouse();
 					cursor.set(index);
 					if (game.running) invoke("close", { exe_path: game.exe_path });
 					else invoke("launch", { id: game.id });
@@ -3355,6 +3639,7 @@ function windowsTab() {
 					return window.foreground;
 				},
 				onPress: () => {
+					markMouse();
 					cursor.set(index);
 					invoke("switch_window", { hwnd: window.hwnd });
 				}
@@ -3420,9 +3705,9 @@ function processesTab() {
 							return tab() === "processes" && cursor() === index;
 						},
 						onPress: () => {
+							markMouse();
 							cursor.set(index);
-							invoke("kill_process", { pid: process.pid });
-							invoke("list_processes");
+							killCurrent();
 						}
 					});
 				})]);
@@ -3463,6 +3748,7 @@ function powerTab() {
 						return item.detail;
 					},
 					onPress: () => {
+						markMouse();
 						cursor.set(index);
 						confirmCurrent();
 					}
@@ -3519,13 +3805,17 @@ function QuickPanel() {
 		append(__nsh_hv11, __nsh_hv12);
 		append(__nsh_hv11, __nsh_hv13);
 		insert(__nsh_hv11, component(Header, { onClose: () => {
+			markMouse();
 			invoke("close_panel");
 		} }), __nsh_hv12);
 		insert(__nsh_hv11, component(TabBar, {
 			get active() {
 				return tab();
 			},
-			onSelect: switchTab
+			onSelect: (next) => {
+				markMouse();
+				switchTab(next);
+			}
 		}), __nsh_hv13);
 		insert(__nsh_hv11, component(Footer, {
 			get message() {
@@ -3533,6 +3823,9 @@ function QuickPanel() {
 			},
 			get busy() {
 				return busy();
+			},
+			get inputMode() {
+				return inputMode();
 			}
 		}));
 		append(__nsh_hv10, __nsh_hv11);

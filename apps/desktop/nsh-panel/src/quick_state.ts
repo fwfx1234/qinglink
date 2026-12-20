@@ -38,6 +38,24 @@ export const message = signal("");
 export const busy = signal(false);
 export const processFilter = signal<"user" | "all">("user");
 
+/** 最近一次输入设备，驱动底部按键图例实时切换（默认手柄）。 */
+export type InputMode = "gamepad" | "keyboard" | "mouse";
+export const inputMode = signal<InputMode>("gamepad");
+
+/** 鼠标点击列表/页签时由渲染层调用，把手柄图例切成鼠标文案。 */
+export function markMouse(): void {
+  if (inputMode() !== "mouse") inputMode.update(() => "mouse");
+}
+
+/** 进程页对当前选中项执行结束进程；供 X 键 / Delete / 鼠标点击复用。 */
+export async function killCurrent(): Promise<void> {
+  if (tab() !== "processes") return;
+  const process = activeProcesses()[cursor()];
+  if (!process) return;
+  await invoke("kill_process", { pid: process.pid });
+  await invoke("list_processes");
+}
+
 export const gameRows: (import("nsh").ViewRef | null)[] = [];
 export const windowRows: (import("nsh").ViewRef | null)[] = [];
 export const processRows: (import("nsh").ViewRef | null)[] = [];
@@ -198,10 +216,8 @@ export async function confirmCurrent(): Promise<void> {
     return;
   }
   if (current === "processes") {
-    const process = activeProcesses()[cursor()];
-    if (!process) return;
-    await invoke("kill_process", { pid: process.pid });
-    await invoke("list_processes");
+    // 结束进程已从 A/Enter 解耦到 X 键 / Delete，避免误触。确认键在本页不结束进程。
+    message.update(() => "按 X / Delete 结束选中的进程");
     return;
   }
   const index = cursor();
@@ -264,6 +280,16 @@ export function initQuick(): void {
   });
   host.on("message", (data) => {
     if (typeof data === "string") message.update(() => data);
+  });
+
+  host.on("input_mode", (data) => {
+    if (data === "gamepad" || data === "keyboard" || data === "mouse") {
+      inputMode.update(() => data);
+    }
+  });
+
+  host.on("request_kill", () => {
+    void killCurrent();
   });
 
   host.on("back", () => {

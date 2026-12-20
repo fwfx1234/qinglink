@@ -89,17 +89,22 @@ pub fn inspect() -> InputInstallStatus {
     let image_path_ok = scm::service_image_path_matches(SERVICE_NAME, &service_path());
     let service_binary_matches = service_binary_matches();
     let network_ready = service_running && health::service_network_ready();
-    let available = service_running && image_path_ok && service_binary_matches && network_ready;
+    // 版本差异不再作为可用性的硬门槛：服务端按映像路径授权并自动刷新哈希，旧版服务
+    // 在兼容模式下仍能应答心跳与管理命令。只要服务在跑、路径正确、健康就绪即可用；
+    // 版本不同只在详情里提醒，避免"服务明明能用却被判需修复"的误导。
+    let available = service_running && image_path_ok && network_ready;
     let detail = if available {
-        "QingLink 安全桌面输入服务可用".to_string()
+        if service_binary_matches {
+            "QingLink 安全桌面输入服务可用".to_string()
+        } else {
+            "QingLink 安全桌面输入服务可用（版本与内嵌资源不同，兼容模式）".to_string()
+        }
     } else if !package_available() {
         MISSING_ASSET_HINT.to_string()
     } else if !service_installed {
         "安全输入组件尚未安装".to_string()
     } else if !image_path_ok {
         "输入服务路径与当前安装包不一致，可执行修复".to_string()
-    } else if !service_binary_matches {
-        "输入服务版本过旧或文件已损坏，需要修复".to_string()
     } else if !service_running {
         "输入服务已安装但未运行，可执行修复".to_string()
     } else if !network_ready {

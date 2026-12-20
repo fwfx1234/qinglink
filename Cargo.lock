@@ -2910,7 +2910,7 @@ checksum = "e0c5ccf5294c6ccd63a74f1565028353830a9c2f5eb0c682c355c471726a6e3f"
 
 [[package]]
 name = "qinglink-desktop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "qinglink-discovery"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "qinglink-protocol",
@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "qinglink-domain"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "thiserror 2.0.18",
  "uuid",
@@ -2957,7 +2957,7 @@ dependencies = [
 
 [[package]]
 name = "qinglink-protocol"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64",
  "serde",
@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "qinglink-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2999,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "qinglink-service"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -3022,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "qinglink-storage"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -3034,14 +3034,14 @@ dependencies = [
 
 [[package]]
 name = "qinglink-version"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sha2 0.10.9",
 ]
 
 [[package]]
 name = "qinglink-windows"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64",

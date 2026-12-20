@@ -45,6 +45,15 @@ pub(super) fn run_action(
             client.reconnect();
             Ok(JsonValue::from(message))
         }
+        "stop_service" => {
+            // 停止服务是唯一显式的服务关闭入口（托盘 / 管理窗口退出都不停服务）。
+            // 提权由安全输入子系统完成，会弹 UAC。
+            let message = input_install::stop_service_elevated()
+                .map_err(|error| format!("关闭服务失败：{error}"))?;
+            // 服务已停，管道必然失效；重连让界面很快反映"未连接"，而不是停留在旧快照。
+            client.reconnect();
+            Ok(JsonValue::from(message))
+        }
         "exit_desktop" => {
             crate::nsh_admin::request_exit();
             Ok(JsonValue::Null)

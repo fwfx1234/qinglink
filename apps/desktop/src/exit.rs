@@ -2,13 +2,16 @@
 //!
 //! 顺序是契约，见 `docs/architecture.md` §4 与 §9.1；调整顺序必须同步该文档。
 //! `logs` 必须最后 drop，它负责 flush 并停掉写线程。
+//!
+//! 退出只结束桌面进程并释放服务租约，不停止 `QingLinkService`：服务由 SCM 独立管理，
+//! 仅在管理窗口「维护 → 关闭服务」中提权停止。
 
 use crate::bootstrap::Desktop;
 
 /// Why the main loop is ending.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExitRequest {
-    /// Quit, and ask the service to stop with it.
+    /// 退出桌面端；服务由 SCM 独立管理，不随桌面端退出而停止。
     Quit,
 }
 
@@ -28,8 +31,7 @@ pub fn prepare(request: ExitRequest) {
 
 /// 主循环结束后的关闭动作；顺序不可调整。
 pub fn shutdown(desktop: Desktop, request: ExitRequest) {
-    let quit = matches!(request, ExitRequest::Quit);
-    tracing::info!(quit, "桌面端正在关闭");
+    tracing::info!(reason = request.reason(), "桌面端正在关闭，服务保持运行");
 
     let Desktop {
         logs,
@@ -41,8 +43,8 @@ pub fn shutdown(desktop: Desktop, request: ExitRequest) {
     } = desktop;
 
     runtime.shutdown();
-    if let Err(error) = lifecycle.shutdown(quit) {
-        tracing::warn!(%error, "关闭服务租约失败");
+    if let Err(error) = lifecycle.shutdown() {
+        tracing::warn!(%error, "释放服务租约失败");
     }
     database.shutdown();
     // `logs` drops here, which flushes and stops the writer thread.
