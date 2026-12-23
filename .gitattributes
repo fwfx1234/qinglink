@@ -1,0 +1,5 @@
+# nsh 面板源码与内嵌产物统一使用 LF：
+# bundle.js.map 会把源码片段以字符串形式写入，CRLF/LF 差异会改变产物字节，
+# 导致 Windows runner 上 nsh build 结果与入库 dist 校验失败。
+apps/desktop/nsh-panel/** text eol=lf
+apps/desktop/nsh-panel/dist/*.nshc -text
