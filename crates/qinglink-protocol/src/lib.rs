@@ -7,6 +7,7 @@
 pub mod health;
 pub mod pairing;
 pub mod platform;
+pub mod power_schedule;
 pub mod service_ipc;
 
 pub use health::HealthResponse;
@@ -18,6 +19,9 @@ pub use platform::{
     AppInfo, AudioOutputDevice, AudioOutputsResponse, DisplayInfoResponse, DisplayModeResponse,
     ForegroundResponse, LockInputResult, LockInputStatus, MAX_MOUSE_MOVE_DELTA, MouseButtonsState,
     SecureDesktopStatus, UnlockStatus, VolumeStatus, WindowSwitchDirection,
+};
+pub use power_schedule::{
+    PowerSchedule, PowerScheduleStatus, SleepSchedule, SleepScheduleMode, WakeSchedule, parse_hhmm,
 };
 
 /// 桌面服务默认监听的 TCP 端口。

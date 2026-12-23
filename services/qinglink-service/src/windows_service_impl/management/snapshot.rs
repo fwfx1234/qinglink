@@ -46,6 +46,7 @@ pub(super) fn snapshot(state: &AppState) -> CommandResult {
         scan,
         app_version: Some(qinglink_version::VERSION.to_string()),
         keep_awake: Some(state.keep_awake()),
+        power_schedule: Some(state.power_schedule()),
     })
 }
 

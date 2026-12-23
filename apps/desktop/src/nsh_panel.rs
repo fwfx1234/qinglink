@@ -22,6 +22,7 @@
 pub(crate) mod admin_actions;
 pub(crate) mod admin_bridge;
 pub(crate) mod bridge;
+mod button_edge;
 pub(crate) mod games;
 pub(crate) mod icon;
 mod input_mode;
@@ -51,6 +52,7 @@ use nsh_platform_windows::windows::Win32::UI::WindowsAndMessaging::{
 use nsh_platform_windows::windows::core::{PCWSTR, w};
 use nsh_platform_windows::{AppOptions, AppView, Bundle};
 
+use self::button_edge::ButtonEdge;
 use self::stick_scroll::StickScroller;
 
 use crate::gamepad::{
@@ -152,8 +154,8 @@ pub(crate) fn tick() {
             return false;
         };
         let buttons = panel.input.buttons();
-        // 物理按钮走上升沿；摇杆 Y 轴单独走加速度状态机，两者互不干扰。
-        let acted = handle_gamepad(buttons, &mut panel.previous, &panel.input, &panel.channel);
+        // 物理按钮先稳定采样再取上升沿；摇杆 Y 轴单独走加速度状态机，两者互不干扰。
+        let acted = handle_gamepad(buttons, &mut panel.edges, &panel.input, &panel.channel);
         let scrolled = panel
             .scroller
             .tick(panel.input.scroll_direction(), &panel.channel);
@@ -180,7 +182,8 @@ struct Panel {
     view: Rc<AppView>,
     channel: HostChannel,
     input: GamepadInput,
-    previous: u16,
+    /// 物理按钮稳定采样与上升沿状态，随面板创建/关闭而生灭。
+    edges: ButtonEdge,
     /// 摇杆滚动的加速度状态机，随面板创建/关闭而生灭。
     scroller: StickScroller,
     com_initialized: bool,
@@ -253,13 +256,13 @@ impl Panel {
         keyboard::reset();
         input_mode::reset();
         // 初值含当前键态：唤起面板时仍按着的 Xbox 键必须先松开再按才关闭。
-        let previous = input.buttons();
+        let edges = ButtonEdge::new(input.buttons());
         Ok(Self {
             hwnd,
             view,
             channel,
             input,
-            previous,
+            edges,
             scroller: StickScroller::default(),
             com_initialized,
         })
@@ -382,23 +385,22 @@ fn focus_panel(host: HWND, child: HWND) {
 
 /// 手柄按钮的边沿映射成语义 host 事件，交给 TSX 的自绘光标导航系统。
 ///
-/// 所有按钮（含 Xbox）都只认物理上升沿：`previous` 初值含当前键态，
-/// 唤起面板时仍按着的 Xbox 键必须先松开再按才能关闭，双击不会穿透状态机。
+/// 所有按钮（含 Xbox）都只认稳定确认后的物理上升沿：`ButtonEdge` 初值含当前键态，
+/// 唤起面板时仍按着的 Xbox 键必须先松开再按才能关闭，肩键弹跳也不会穿透状态机。
 fn handle_gamepad(
     buttons: u16,
-    previous: &mut u16,
+    edges: &mut ButtonEdge,
     input: &GamepadInput,
     channel: &HostChannel,
 ) -> bool {
-    let last = *previous;
-    let pressed = |mask: u16| buttons & mask != 0 && last & mask == 0;
+    let pressed_mask = edges.update(buttons);
+    let pressed = |mask: u16| pressed_mask & mask != 0;
     if pressed(BUTTON_GUIDE) {
         // Xbox 键：面板内再次按下 → 关闭（toggle）。同时锁存 Guide，避免松手前的抖动
         // 或积压事件在面板刚关闭时又触发一次打开。
         tracing::info!("面板内再次按下 Xbox 键，关闭面板");
         input.suppress_guide_until_release();
         request_close();
-        *previous = buttons;
         return false;
     }
     // 返回是否产生了实质输入，让 tick 统一刷新输入模式图例。
@@ -426,7 +428,6 @@ fn handle_gamepad(
     } else {
         acted = false;
     }
-    *previous = buttons;
     acted
 }
 

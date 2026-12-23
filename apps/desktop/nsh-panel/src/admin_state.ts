@@ -27,7 +27,7 @@ export const SECTION_SUBTITLE: Record<AdminSection, string> = {
   devices: "已配对设备与等待确认的配对请求",
   logs: "查询本机内存日志并清理",
   update: "从 GitHub 检查新版本、后台下载并手动安装",
-  settings: "开机自启、手柄窗口、保持唤醒与调试日志",
+  settings: "开机自启、手柄窗口、保持唤醒、定时休眠与唤醒、调试日志",
   diagnostics: "链路、服务安装与目录健康检查",
 };
 
@@ -51,6 +51,67 @@ export const addName = signal("");
 export const appIcons = signal<Record<string, string>>({});
 export const iconCandidates = signal<{ path: string; kind: string; size_bytes: number }[]>([]);
 export const selectedDeviceId = signal("");
+
+/** 定时电源计划草稿；保存时整份提交，与手机端共享服务进程里的同一份计划。 */
+export interface PowerScheduleDraft {
+  sleepEnabled: boolean;
+  sleepMode: "countdown" | "daily";
+  sleepMinutes: string;
+  sleepAt: string;
+  sleepHibernate: boolean;
+  wakeEnabled: boolean;
+  wakeAt: string;
+}
+export const powerScheduleDraft = signal<PowerScheduleDraft>({
+  sleepEnabled: false,
+  sleepMode: "countdown",
+  sleepMinutes: "30",
+  sleepAt: "23:30",
+  sleepHibernate: false,
+  wakeEnabled: false,
+  wakeAt: "07:00",
+});
+
+export function patchPowerScheduleDraft(patch: Partial<PowerScheduleDraft>): void {
+  powerScheduleDraft.update((previous) => ({ ...previous, ...patch }));
+}
+
+/** 用服务快照里的权威计划回填草稿；没有计划时保留本地默认值。 */
+export function syncPowerScheduleDraft(status: any): void {
+  const schedule = status?.schedule;
+  if (!schedule) return;
+  const sleep = schedule.sleep ?? {};
+  const wake = schedule.wake ?? {};
+  powerScheduleDraft.update(() => ({
+    sleepEnabled: Boolean(sleep.enabled),
+    sleepMode: sleep.mode === "daily" ? "daily" : "countdown",
+    sleepMinutes: String(sleep.countdown_minutes ?? 30),
+    sleepAt: sleep.daily_at ?? "23:30",
+    sleepHibernate: Boolean(sleep.hibernate),
+    wakeEnabled: Boolean(wake.enabled),
+    wakeAt: wake.daily_at ?? "07:00",
+  }));
+}
+
+/** 提交完整定时计划，由 service 统一校验、持久化并调度。 */
+export async function savePowerSchedule(): Promise<void> {
+  const draft = powerScheduleDraft();
+  await action("set_power_schedule", {
+    schedule: {
+      sleep: {
+        enabled: draft.sleepEnabled,
+        mode: draft.sleepMode,
+        countdown_minutes: Number(draft.sleepMinutes) || 0,
+        daily_at: draft.sleepAt.trim() || null,
+        hibernate: draft.sleepHibernate,
+      },
+      wake: {
+        enabled: draft.wakeEnabled,
+        daily_at: draft.wakeAt.trim() || null,
+      },
+    },
+  });
+}
 
 let initialized = false;
 let pending = 0;
@@ -111,7 +172,10 @@ export async function reload(): Promise<void> {
   const current = section();
   if (current === "overview" || current === "settings" || current === "diagnostics") {
     const value = await invoke("admin_snapshot");
-    if (value) snapshot.update(() => value);
+    if (value) {
+      snapshot.update(() => value);
+      syncPowerScheduleDraft((value as any)?.remote?.power_schedule);
+    }
     return;
   }
   if (current === "apps") {

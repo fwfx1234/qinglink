@@ -33,17 +33,22 @@ schema 与 fixtures 的一致性靠人工同步，不要假定有工具兜底。
 保持唤醒是第三组系统消息：`get_keep_awake` 读取服务进程开关，`set_keep_awake`（`enabled`）
 切换，两者都返回 `keep_awake_status`（`data.enabled`）。桌面端托盘与设置页经桌面管理 IPC
 的 `set_keep_awake` 命令读写**同一个**开关，管理快照的 `keep_awake` 字段把状态推回桌面端。
-`qinglink-v2-ws.schema.json` 描述的是通用信封（`additionalProperties: true`），新增消息
-沿用既有 `request` / `response` 形状，无需扩展 `$defs`。per-thread 约束、错误码与
+`qinglink-v2-ws.schema.json` 描述的是通用信封（`additionalProperties: true`）。per-thread 约束、错误码与
 持久化语义见 [`v2.md`](v2.md)「保持唤醒」。
+
+定时电源计划是第四组系统消息：`get_power_schedule` 读取计划与下次触发时刻，
+`set_power_schedule`（`schedule`）覆盖整份计划，两者都返回 `power_schedule_status`
+（`data.schedule` / `data.next_sleep_at` / `data.next_wake_at`）。桌面端管理窗口与手机端
+控制中心通过服务进程的同一份计划共享状态，形状见 `qinglink-v2-ws.schema.json` 的
+`powerSchedule` / `powerScheduleStatus`，语义与错误码见 [`v2.md`](v2.md)「定时休眠与定时唤醒」。
 
 `GET /api/v2/health` 的 `app_version` 是服务端产品版本号（`0.1.0+13` 形式），与桌面端
 界面展示的"服务端版本"同源，也与 Windows 文件属性里的版本一致。它是可选字段：旧服务
 不返回，客户端按"版本未知"处理。版本号的构成与递增规则见
 [`docs/development.md`](../docs/development.md) §2.4。
 
-上行请求类型有独立的索引：[`requests.md`](requests.md) 按功能域列出全部 95 个
+上行请求类型有独立的索引：[`requests.md`](requests.md) 按功能域列出全部 97 个
 `WsClientRequest` 变体（线格式 `type`、载荷字段、响应类型、实际错误码），用于反查
-"某个请求类型是否已登记"。[`v2.md`](v2.md) 按主题讲**语义**（配对、显示设置、保持唤醒…），
+"某个请求类型是否已登记"。[`v2.md`](v2.md) 按主题讲**语义**（配对、显示设置、保持唤醒、定时休眠与唤醒…），
 两者互补：索引回答"有没有"，`v2.md` 回答"什么意思"。新增或删除协议变体时，
 `requests.md` 必须与变体定义、路由表同批更新。

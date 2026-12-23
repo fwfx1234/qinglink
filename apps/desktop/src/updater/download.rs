@@ -4,8 +4,8 @@
 //! 并按清单里的期望哈希比对。清单缺失、格式无效、缺条目或哈希不符都直接失败，
 //! 绝不使用未通过校验的文件。
 //!
-//! 进度说明：`Invoke-WebRequest` 直接落盘，无法逐块回报，因此下载阶段给的是
-//! 不确定进度（0%），完成后按文件数给出 0-100% 的整体进度。
+//! 进度说明：`http::get_to_file` 直接落盘，不逐块回报，因此下载阶段按文件数
+//! 给出 0-100% 的整体进度。
 
 use std::path::{Path, PathBuf};
 
@@ -13,8 +13,8 @@ use anyhow::{Context, bail, ensure};
 use sha2::{Digest, Sha256};
 
 use super::checksum;
-use super::github::{DownloadAsset, UpdateInfo};
 use super::http;
+use super::release::{DownloadAsset, UpdateInfo};
 
 /// 下载进度回调：已完成文件数与总文件数。
 pub type Progress = dyn Fn(usize, usize) + Send + Sync;

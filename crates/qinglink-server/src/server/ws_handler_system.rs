@@ -32,6 +32,9 @@ pub(super) fn handle(
         WsClientRequest::GetKeepAwake | WsClientRequest::SetKeepAwake { .. } => {
             handle_keep_awake_request(state, req)
         }
+        WsClientRequest::GetPowerSchedule | WsClientRequest::SetPowerSchedule { .. } => {
+            handle_power_schedule_request(state, req)
+        }
         WsClientRequest::GetUnlockStatus | WsClientRequest::AutoUnlock { .. } => {
             handle_unlock_request(state, req)
         }
@@ -67,6 +70,30 @@ fn handle_keep_awake_request(state: &AppState, req: &WsClientRequest) -> WsServe
                 &error.to_string(),
             )),
         },
+        _ => super::unrouted_request(),
+    }
+}
+
+/// 定时休眠与定时唤醒计划：读取状态与覆盖配置。
+///
+/// 计划由服务进程统一持有并持久化，手机端与桌面端管理窗口看到的是同一份；
+/// 校验失败或硬件不支持定时唤醒时返回明确错误码与中文原因。
+fn handle_power_schedule_request(state: &AppState, req: &WsClientRequest) -> WsServerMessage {
+    match req {
+        WsClientRequest::GetPowerSchedule => WsServerMessage::Response(
+            WsServerResponse::PowerScheduleStatus(state.power_schedule()),
+        ),
+        WsClientRequest::SetPowerSchedule { schedule } => {
+            match state.set_power_schedule(schedule.clone()) {
+                Ok(status) => {
+                    WsServerMessage::Response(WsServerResponse::PowerScheduleStatus(status))
+                }
+                Err(error) => WsServerMessage::Response(WsServerResponse::error(
+                    "POWER_SCHEDULE_FAILED",
+                    &error.to_string(),
+                )),
+            }
+        }
         _ => super::unrouted_request(),
     }
 }

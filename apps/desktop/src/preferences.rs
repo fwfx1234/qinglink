@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use anyhow::Context;
 use qinglink_storage::database::DatabaseService;
 
 /// 桌面端自己的持久化偏好。
@@ -43,13 +44,30 @@ impl Preferences {
     }
 
     /// 写一个布尔偏好；`true` / `false` 以字符串存储，与现有设置表格式一致。
+    ///
+    /// 长时间运行的桌面端里，SQLite 连接池中的连接可能因数据库文件被外部检查点/替换而
+    /// 进入只读态，写入报 "attempt to write a readonly database"。首次写入失败时丢弃旧池
+    /// 重建连接再试一次，避免开关在界面上点了却永远存不下来。
     fn set_boolean(&self, key: &str, enabled: bool) -> anyhow::Result<()> {
         let value = if enabled { "true" } else { "false" };
+        match self.write_boolean(key, value) {
+            Ok(()) => Ok(()),
+            Err(first) => {
+                tracing::warn!(%first, key, "偏好写入失败，重建连接后重试");
+                self.database.recycle("qinglink/data")?;
+                self.write_boolean(key, value)
+                    .with_context(|| format!("重建连接后写入偏好 {key} 仍失败：{first}"))
+            }
+        }
+    }
+
+    /// 执行一次布尔偏好写入；参数类型由 `with_registered_connection` 的签名推断。
+    fn write_boolean(&self, key: &str, value: &str) -> anyhow::Result<()> {
         self.database
             .with_registered_connection("qinglink/data", |connection| {
                 connection.execute(
                     "INSERT INTO settings(key, value, updated_at) VALUES (?1, ?2, unixepoch())
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = unixepoch()",
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = unixepoch()",
                     [key, value],
                 )?;
                 Ok(())

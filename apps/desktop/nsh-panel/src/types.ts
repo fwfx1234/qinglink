@@ -63,6 +63,17 @@ export interface DisplayInfo {
   modes: DisplayMode[];
 }
 
+/** 手柄面板精简后的显示模式候选；服务端每次按分辨率档位重新收敛。 */
+export interface DisplayOption extends DisplayMode {
+  current: boolean;
+}
+
+export interface DisplayOptionsResponse {
+  display_id: string;
+  display_name: string;
+  options: DisplayOption[];
+}
+
 /** 安全输入服务的安装/运行状态，由 host.call("service_status") 返回。 */
 export interface ServiceStatus {
   package_available: boolean;
@@ -110,6 +121,8 @@ export const C = {
 
 /** 手柄连按的间隔保护；面板开关由宿主状态机负责，这里只管列表导航。 */
 export const NAV_INTERVAL_MS = 20;
+/** 切页签是离散动作，比列表滚动需要更长的重复保护，避免重复事件连击。 */
+export const TAB_SWITCH_INTERVAL_MS = 120;
 export const CONFIRM_INTERVAL_MS = 120;
 
 /** 管理窗口的通用配色补充。 */

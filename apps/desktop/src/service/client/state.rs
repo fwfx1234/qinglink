@@ -114,6 +114,9 @@ impl ServiceState {
             DesktopCommand::AddApp { .. } => capabilities.app_add,
             DesktopCommand::LaunchApp { .. } => capabilities.app_launch,
             DesktopCommand::SetKeepAwake { .. } => capabilities.keep_awake,
+            DesktopCommand::GetPowerSchedule | DesktopCommand::SetPowerSchedule { .. } => {
+                capabilities.power_schedule
+            }
         }
     }
 

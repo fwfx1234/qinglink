@@ -38,4 +38,7 @@ pub struct Capabilities {
     /// `SetKeepAwake` 与快照里的 `keep_awake` 字段。
     #[serde(default)]
     pub keep_awake: bool,
+    /// `GetPowerSchedule` / `SetPowerSchedule` 与快照里的 `power_schedule` 字段。
+    #[serde(default)]
+    pub power_schedule: bool,
 }

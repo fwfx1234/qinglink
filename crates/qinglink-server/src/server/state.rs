@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use qinglink_domain::PairingManager;
+use qinglink_protocol::PowerScheduleStatus;
 use qinglink_storage::database::DatabaseService;
 use tokio::sync::broadcast;
 
@@ -18,6 +19,7 @@ use crate::server::control;
 use crate::server::held_input;
 use crate::server::launch_display::LaunchDisplayCoordinator;
 use crate::server::pairing;
+use crate::server::power_schedule::PowerScheduleManager;
 use crate::server::process_icon::ProcessIconCache;
 use crate::service::RemoteControlService;
 use crate::service::app_scanner::AppScanner;
@@ -78,6 +80,8 @@ pub struct AppState {
     pub launch_display: LaunchDisplayCoordinator,
     /// 向桌面端广播配对请求变化的发送端。
     pub pairing_events: broadcast::Sender<pairing::PairingNotification>,
+    /// 定时休眠与定时唤醒计划的统一调度器。
+    pub power_schedule: PowerScheduleManager,
 }
 
 /// 保持唤醒开关在服务数据库中的设置键。
@@ -163,13 +167,14 @@ impl AppState {
             input_move_tx,
             input_worker_started: Arc::new(AtomicBool::new(false)),
             input_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            app_db,
+            app_db: Arc::clone(&app_db),
             scan_gate: Arc::new(Mutex::new(())),
             window_list_cache: Arc::new(Mutex::new(None)),
             process_icon_cache: Arc::new(Mutex::new(ProcessIconCache::default())),
             pairing: Arc::new(Mutex::new(PairingManager::default())),
             pairing_events,
             launch_display: LaunchDisplayCoordinator::default(),
+            power_schedule: PowerScheduleManager::new(Arc::clone(&app_db)),
         };
         state.launch_display.recover(&state);
         state.restore_keep_awake();
@@ -213,5 +218,21 @@ impl AppState {
             Ok(()) => tracing::info!("已按服务配置恢复保持唤醒"),
             Err(error) => tracing::warn!(%error, "恢复保持唤醒失败，本次启动按关闭处理"),
         }
+    }
+
+    /// 读取定时休眠与定时唤醒计划及下次触发时刻。
+    pub fn power_schedule(&self) -> PowerScheduleStatus {
+        self.power_schedule.status()
+    }
+
+    /// 覆盖定时休眠与定时唤醒计划，同步持久化并刷新唤醒定时器。
+    ///
+    /// # Errors
+    /// 参数非法、定时唤醒不受硬件/系统支持，或数据库写入失败时返回 `Err`。
+    pub fn set_power_schedule(
+        &self,
+        schedule: qinglink_protocol::PowerSchedule,
+    ) -> anyhow::Result<PowerScheduleStatus> {
+        self.power_schedule.set(schedule)
     }
 }

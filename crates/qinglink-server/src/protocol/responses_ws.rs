@@ -52,6 +52,8 @@ pub enum WsServerResponse {
         /// 是否正在阻止系统自动休眠与显示器熄屏。
         enabled: bool,
     },
+    /// 定时休眠与定时唤醒计划及下次触发时刻。
+    PowerScheduleStatus(qinglink_protocol::PowerScheduleStatus),
 
     // === Processes ===
     /// 进程分页列表。

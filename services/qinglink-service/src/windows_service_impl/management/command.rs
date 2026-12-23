@@ -35,6 +35,8 @@ pub(in crate::windows_service_impl) fn dispatch(
             | "get_snapshot"
             | "set_paused"
             | "set_keep_awake"
+            | "get_power_schedule"
+            | "set_power_schedule"
             | "cancel_pairing"
             | "list_devices"
             | "revoke_device"
@@ -103,6 +105,7 @@ fn execute(state: &AppState, peer: DesktopPeer, command: DesktopCommand) -> Comm
             app_launch: true,
             app_icon_manage: true,
             keep_awake: true,
+            power_schedule: true,
         }),
         DesktopCommand::GetSnapshot { desktop_unlocked } => {
             state
@@ -120,6 +123,14 @@ fn execute(state: &AppState, peer: DesktopPeer, command: DesktopCommand) -> Comm
                 .map_err(CommandError::internal)?;
             value(state.keep_awake())
         }
+        DesktopCommand::GetPowerSchedule => value(state.power_schedule()),
+        DesktopCommand::SetPowerSchedule { schedule } => match state.set_power_schedule(schedule) {
+            Ok(status) => value(status),
+            Err(error) => Err(CommandError::new(
+                "INVALID_POWER_SCHEDULE",
+                error.to_string(),
+            )),
+        },
         DesktopCommand::CancelPairing { pairing_id } => pairing::cancel_pairing(state, &pairing_id),
         DesktopCommand::ListDevices { offset, limit } => {
             devices::list_devices(state, offset, limit)

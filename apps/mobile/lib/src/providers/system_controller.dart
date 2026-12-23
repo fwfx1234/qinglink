@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/system_status.dart';
 import '../models/process_info.dart';
 import '../models/display_info.dart';
+import '../models/power_schedule.dart';
 import '../utils/wake_on_lan.dart';
 import '../services/ws_event_adapter.dart';
 import 'remote_command_bus.dart';
@@ -17,6 +18,7 @@ class SystemState {
     this.unlock,
     this.volume,
     this.keepAwake,
+    this.powerSchedule,
     this.displays = const [],
     this.audioOutputs = const [],
     this.error,
@@ -32,6 +34,9 @@ class SystemState {
 
   /// 服务进程的保持唤醒开关；`null` 表示尚未读取到状态。
   final bool? keepAwake;
+
+  /// 服务进程持有的定时休眠与定时唤醒计划；`null` 表示尚未读取到状态。
+  final PowerScheduleStatus? powerSchedule;
   final List<DisplayInfo> displays;
   final List<AudioOutputDevice> audioOutputs;
   final String? error;
@@ -66,6 +71,7 @@ class SystemState {
     UnlockStatus? unlock,
     VolumeStatus? volume,
     Object? keepAwake = _unset,
+    Object? powerSchedule = _unset,
     List<DisplayInfo>? displays,
     List<AudioOutputDevice>? audioOutputs,
     Object? error = _unset,
@@ -80,6 +86,9 @@ class SystemState {
     keepAwake: identical(keepAwake, _unset)
         ? this.keepAwake
         : keepAwake as bool?,
+    powerSchedule: identical(powerSchedule, _unset)
+        ? this.powerSchedule
+        : powerSchedule as PowerScheduleStatus?,
     displays: displays ?? this.displays,
     audioOutputs: audioOutputs ?? this.audioOutputs,
     error: identical(error, _unset) ? this.error : error as String?,
@@ -368,6 +377,37 @@ class SystemController extends StateNotifier<SystemState> {
     final data = response['data'];
     final value = data is Map ? data['enabled'] : null;
     state = state.copyWith(keepAwake: value is bool ? value : enabled);
+  }
+
+  /// 读取定时休眠与定时唤醒计划；失败时保留旧值，避免把"读取失败"当成"未启用"。
+  Future<PowerScheduleStatus?> refreshPowerSchedule() async {
+    try {
+      final response = await _bus.request({'type': 'get_power_schedule'});
+      final data = response['data'];
+      if (data is! Map) return null;
+      final status = PowerScheduleStatus.fromJson(Map<String, dynamic>.from(data));
+      state = state.copyWith(powerSchedule: status);
+      return status;
+    } catch (error, stackTrace) {
+      debugPrint('refreshPowerSchedule failed: $error\n$stackTrace');
+      return null;
+    }
+  }
+
+  /// 覆盖定时休眠与定时唤醒计划；成功后以服务端回传的状态为准更新界面。
+  Future<PowerScheduleStatus> setPowerSchedule(PowerSchedule schedule) async {
+    final response = await _bus.request({
+      'type': 'set_power_schedule',
+      'schedule': schedule.toJson(),
+    });
+    final data = response['data'];
+    if (data is Map) {
+      final status = PowerScheduleStatus.fromJson(Map<String, dynamic>.from(data));
+      state = state.copyWith(powerSchedule: status);
+      return status;
+    }
+    await refreshPowerSchedule();
+    return state.powerSchedule ?? PowerScheduleStatus(schedule: schedule);
   }
 }
 

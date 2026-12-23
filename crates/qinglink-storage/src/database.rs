@@ -292,6 +292,20 @@ impl DatabaseService {
         f(&connection)
     }
 
+    /// 丢弃注册键对应的连接池，下次访问时按当前文件状态重建。
+    ///
+    /// 长期运行的进程里，数据库文件可能被外部工具检查点或替换，旧连接持有的 WAL
+    /// 映射随之失效，写入会报 "attempt to write a readonly database"。丢弃连接池让
+    /// 下一次访问重新打开文件，是自愈的第一步。
+    pub fn recycle(&self, key: &str) -> Result<()> {
+        let path = self.path_for_key(key)?;
+        let canonical = normalized_key(&path);
+        if let Ok(mut pools) = self.pools.write() {
+            pools.remove(&canonical);
+        }
+        Ok(())
+    }
+
     /// 关闭所有连接池并清空注册表。
     pub fn shutdown(&self) {
         if let Ok(mut pools) = self.pools.write() {

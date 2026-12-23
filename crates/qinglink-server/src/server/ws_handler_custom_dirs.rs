@@ -8,42 +8,27 @@ pub(super) fn handle(
     match req {
         // === Custom Scan Dirs ===
         WsClientRequest::GetCustomDirs => list_custom_dirs(state),
-        WsClientRequest::AddCustomDir {
-            path,
-            name,
-            enabled,
-            max_depth,
-            extensions,
-            recursive,
-        } => add_custom_dir(
+        WsClientRequest::AddCustomDir(query) => add_custom_dir(
             state,
             crate::custom_dir::AddCustomDirRequest {
-                path: path.clone(),
-                name: name.clone(),
-                enabled: *enabled,
-                max_depth: *max_depth,
-                extensions: extensions.clone(),
-                recursive: *recursive,
+                path: query.path.clone(),
+                name: query.name.clone(),
+                enabled: query.enabled,
+                max_depth: query.max_depth,
+                extensions: query.extensions.clone(),
+                recursive: query.recursive,
             },
         ),
-        WsClientRequest::UpdateCustomDir {
-            id,
-            path,
-            name,
-            enabled,
-            max_depth,
-            extensions,
-            recursive,
-        } => update_custom_dir(
+        WsClientRequest::UpdateCustomDir(query) => update_custom_dir(
             state,
-            id,
+            &query.id,
             crate::custom_dir::UpdateCustomDirRequest {
-                path: path.clone(),
-                name: name.clone(),
-                enabled: *enabled,
-                max_depth: *max_depth,
-                extensions: extensions.clone(),
-                recursive: *recursive,
+                path: query.path.clone(),
+                name: query.name.clone(),
+                enabled: query.enabled,
+                max_depth: query.max_depth,
+                extensions: query.extensions.clone(),
+                recursive: query.recursive,
             },
         ),
         WsClientRequest::DeleteCustomDir { id } => delete_custom_dir(state, id),

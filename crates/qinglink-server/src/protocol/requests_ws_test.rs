@@ -371,7 +371,7 @@ mod tests {
         let process: WsClientRequest = serde_json::from_str(r#"{"type":"get_processes"}"#).unwrap();
         assert!(matches!(
             process,
-            WsClientRequest::GetProcesses { filter, sort, page: 0, page_size: 50, .. }
+            WsClientRequest::GetProcesses(crate::protocol::requests::ProcessQuery { filter, sort, page: 0, page_size: 50, search: None })
                 if filter == "user" && sort == "active"
         ));
     }

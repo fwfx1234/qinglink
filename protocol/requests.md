@@ -43,7 +43,7 @@
 | 节 | handler 模块 | 行数 |
 | --- | --- | --- |
 | 1 认证与令牌 | `ws_handler_auth.rs` | 3 |
-| 2 系统、电源与解锁 | `ws_handler_system.rs` | 18 |
+| 2 系统、电源与解锁 | `ws_handler_system.rs` | 20 |
 | 3 显示与远程输入 | `ws_handler_display_input.rs` | 10 |
 | 4 进程 | `ws_handler_process.rs` | 6 |
 | 5 应用搜索与启动 | `ws_handler_apps.rs` | 2 |
@@ -56,7 +56,7 @@
 | 12 文件浏览 | `ws_handler_files.rs` | 2 |
 | 13 窗口 | `ws_handler_windows.rs` | 10 |
 | 14 扫描器应用管理（增删改 / 隐藏 / 常用 / 置顶） | `ws_handler_scanner_management.rs` | 6 |
-| **合计** |  | **95** |
+| **合计** |  | **97** |
 
 ## 1. 认证与令牌
 
@@ -85,6 +85,8 @@
 | `lock` | — | `success`(`Success`) / `error` | `LOCK_FAILED` |  |
 | `get_keep_awake` | — | `keep_awake_status`(`KeepAwakeStatus`) | — | 读的是服务进程持有的开关。见 v2.md「保持唤醒」 |
 | `set_keep_awake` | `enabled`(bool，必填) | `keep_awake_status`(`KeepAwakeStatus`) / `error` | `KEEP_AWAKE_FAILED` | 常驻线程不可用、平台调用失败或非 Windows 平台时返回该码。见 v2.md「保持唤醒」 |
+| `get_power_schedule` | — | `power_schedule_status`(`PowerScheduleStatus`) | — | 读取当前定时休眠/唤醒计划与下次触发时刻。见 v2.md「定时休眠与定时唤醒」 |
+| `set_power_schedule` | `schedule`(`PowerSchedule`，必填) | `power_schedule_status`(`PowerScheduleStatus`) / `error` | `POWER_SCHEDULE_FAILED` | 参数非法、硬件不支持定时唤醒、写库失败或非 Windows 平台时返回该码。见 v2.md「定时休眠与定时唤醒」 |
 | `get_unlock_status` | — | `unlock_status`(`UnlockStatus`) / `error` | `UNLOCK_STATUS_FAILED` | 非 Windows 平台恒返回此错误 |
 | `auto_unlock` | `pin`(string，可选) | `success`(`Success`) / `error` | `INVALID_PIN_FORMAT`、`UAC_PROMPT_ACTIVE`、`SESSION_AGENT_NOT_READY`、`PIN_SENT_NOT_UNLOCKED`、`LOGIN_SURFACE_NOT_READY`、`AUTO_UNLOCK_FAILED` | 错误码取错误消息 `:` 之前的前缀；消息无 `:` 前缀时兜底 `AUTO_UNLOCK_FAILED`。`pin` 须为 4–32 位数字 |
 | `get_lock_input_status` | — | `lock_input_status`(`LockInputStatus`) / `error` | `LOCK_INPUT_STATUS_FAILED` | 输入服务未运行时**不是**错误，返回 `available:false` |

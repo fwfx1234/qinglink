@@ -227,6 +227,8 @@ fn route_control_request(
         | WsClientRequest::Lock
         | WsClientRequest::GetKeepAwake
         | WsClientRequest::SetKeepAwake { .. }
+        | WsClientRequest::GetPowerSchedule
+        | WsClientRequest::SetPowerSchedule { .. }
         | WsClientRequest::GetUnlockStatus
         | WsClientRequest::AutoUnlock { .. }
         | WsClientRequest::GetLockInputStatus
@@ -256,7 +258,7 @@ fn route_catalog_request(
     session_token: Option<&str>,
 ) -> Option<WsServerMessage> {
     let message = match req {
-        WsClientRequest::GetProcesses { .. }
+        WsClientRequest::GetProcesses(..)
         | WsClientRequest::GetForeground
         | WsClientRequest::KillProcess { .. }
         | WsClientRequest::SuspendProcess { .. }
@@ -279,7 +281,7 @@ fn route_catalog_request(
         WsClientRequest::RenameScannerApp { .. }
         | WsClientRequest::LaunchScannerApp { .. }
         | WsClientRequest::ScanGameDirectory { .. }
-        | WsClientRequest::AddScannedGames { .. } => scanner::handle(state, req, session_token),
+        | WsClientRequest::AddScannedGames(..) => scanner::handle(state, req, session_token),
         WsClientRequest::GetSteamGames
         | WsClientRequest::RefreshSteamGames
         | WsClientRequest::InstallSteamGame { .. }
@@ -297,8 +299,8 @@ fn route_host_request(
 ) -> Option<WsServerMessage> {
     let message = match req {
         WsClientRequest::GetCustomDirs
-        | WsClientRequest::AddCustomDir { .. }
-        | WsClientRequest::UpdateCustomDir { .. }
+        | WsClientRequest::AddCustomDir(..)
+        | WsClientRequest::UpdateCustomDir(..)
         | WsClientRequest::DeleteCustomDir { .. }
         | WsClientRequest::ValidateDir { .. } => custom_dirs::handle(state, req, session_token),
         WsClientRequest::GetTasks(..)
@@ -342,7 +344,7 @@ fn route_app_management_request(
     session_token: Option<&str>,
 ) -> Option<WsServerMessage> {
     let message = match req {
-        WsClientRequest::AddScannerApp { .. }
+        WsClientRequest::AddScannerApp(..)
         | WsClientRequest::UpdateScannerApp { .. }
         | WsClientRequest::DeleteScannerApp { .. }
         | WsClientRequest::SetScannerAppHidden { .. }

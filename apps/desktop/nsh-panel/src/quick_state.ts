@@ -5,10 +5,13 @@ import {
   CONFIRM_INTERVAL_MS,
   GROUP_LABEL,
   NAV_INTERVAL_MS,
+  TAB_SWITCH_INTERVAL_MS,
   TABS,
   type AudioOutputDevice,
   type AudioOutputsResponse,
   type DisplayInfo,
+  type DisplayOptionsResponse,
+  type DisplayOption,
   type GameItem,
   type ProcessGroup,
   type ProcessItem,
@@ -32,6 +35,10 @@ export const serviceStatus = signal<ServiceStatus | null>(null);
 export const volume = signal<VolumeStatus | null>(null);
 export const audioOutputs = signal<AudioOutputDevice[]>([]);
 export const displays = signal<DisplayInfo[]>([]);
+/** 手柄专用的精简分辨率候选；只在打开选择视图时拉取。 */
+export const displayOptions = signal<DisplayOption[]>([]);
+export const displayPickerOpen = signal(false);
+export const displayPickerCursor = signal(0);
 export const tab = signal<Tab>("games");
 export const cursor = signal(0);
 export const message = signal("");
@@ -62,6 +69,7 @@ export const processRows: (import("nsh").ViewRef | null)[] = [];
 export const powerRows: (import("nsh").ViewRef | null)[] = [];
 
 let lastNavAt = 0;
+let lastTabSwitchAt = 0;
 let lastConfirmAt = 0;
 
 /** 手柄 A/B/Y 之外只保留连接状态颜色，避免渲染层再读 host。 */
@@ -72,6 +80,8 @@ export interface PowerItem {
   group: string;
   title: string;
   detail: string;
+  /** host 动作名；用动作分发代替硬编码下标，插入新项不会导致误触。 */
+  action: string;
   danger?: boolean;
 }
 
@@ -89,7 +99,7 @@ export function primaryDisplay(): DisplayInfo | null {
 }
 
 /** 把刷新率 mHz 显示成 Hz。 */
-function formatHz(millihz: number): string {
+export function formatHz(millihz: number): string {
   const hz = millihz / 1000;
   return Number.isInteger(hz) ? `${hz}Hz` : `${hz.toFixed(1)}Hz`;
 }
@@ -107,18 +117,18 @@ export function powerItems(): PowerItem[] {
     : `${currentOutput?.name ?? "未知设备"}${outputs.length > 1 ? ` · 共 ${outputs.length} 个通道` : ""}`;
   const display = primaryDisplay();
   const displayText = display
-    ? `${display.current_mode.width}×${display.current_mode.height} @ ${formatHz(display.current_mode.refresh_millihz)}${display.modes.length > 1 ? ` · 共 ${display.modes.length} 个模式` : ""}`
+    ? `当前 ${display.current_mode.width}×${display.current_mode.height} @ ${formatHz(display.current_mode.refresh_millihz)} · 确认后进入选择`
     : "未检测到显示器";
   const status = serviceStatus();
   const serviceText = status ? (status.available ? "安全输入服务可用" : status.detail) : "正在读取服务状态…";
   return [
-    { group: "电源", title: "让电脑睡眠", detail: "确认后系统会立即挂起", danger: true },
-    { group: "音量与输出", title: "音量减小", detail: volumeText },
-    { group: "音量与输出", title: "音量增大", detail: volumeText },
-    { group: "音量与输出", title: "静音 / 取消静音", detail: current?.muted ? "当前已静音，确认恢复" : volumeText },
-    { group: "音量与输出", title: "切换输出通道", detail: outputText },
-    { group: "显示", title: "切换分辨率", detail: displayText },
-    { group: "服务", title: "修复服务 / 重新授权", detail: serviceText },
+    { group: "电源", title: "让电脑睡眠", detail: "确认后系统会立即挂起", action: "sleep", danger: true },
+    { group: "音量与输出", title: "音量减小", detail: volumeText, action: "volume_down" },
+    { group: "音量与输出", title: "音量增大", detail: volumeText, action: "volume_up" },
+    { group: "音量与输出", title: "静音 / 取消静音", detail: current?.muted ? "当前已静音，确认恢复" : volumeText, action: "volume_mute" },
+    { group: "音量与输出", title: "切换输出通道", detail: outputText, action: "cycle_audio_output" },
+    { group: "显示", title: "选择分辨率与刷新率", detail: displayText, action: "pick_display_mode" },
+    { group: "服务", title: "修复服务 / 重新授权", detail: serviceText, action: "repair_service" },
   ];
 }
 
@@ -188,6 +198,7 @@ export async function invoke(name: string, data?: unknown, timeoutMs = 9000): Pr
 export function switchTab(next: Tab): void {
   const previous = tab();
   if (previous === next) return;
+  if (displayPickerOpen()) closeDisplayPicker();
   tab.update(() => next);
   cursor.set(0);
   message.update(() => "");
@@ -200,8 +211,35 @@ export function switchTab(next: Tab): void {
   }
 }
 
+/** 打开精简分辨率选择视图；候选由服务端按分辨率档位收敛，通常不超过 8 条。 */
+export async function openDisplayPicker(): Promise<void> {
+  const result = await invoke("get_display_options");
+  if (!result) return;
+  const response = result as DisplayOptionsResponse;
+  const options = Array.isArray(response.options) ? response.options : [];
+  if (options.length === 0) {
+    message.update(() => "没有可用的分辨率候选");
+    return;
+  }
+  displayOptions.update(() => options);
+  displayPickerCursor.set(Math.max(0, options.findIndex((item) => item.current)));
+  displayPickerOpen.set(true);
+  message.update(() => "");
+}
+
+export function closeDisplayPicker(): void {
+  displayPickerOpen.set(false);
+}
+
 /** 手柄 A / 键盘 Enter / 鼠标点击：对当前光标条目执行动作。 */
 export async function confirmCurrent(): Promise<void> {
+  if (displayPickerOpen()) {
+    const option = displayOptions()[displayPickerCursor()];
+    if (!option) return;
+    const result = await invoke("apply_display_mode", { index: displayPickerCursor() });
+    if (result !== undefined) closeDisplayPicker();
+    return;
+  }
   const current = tab();
   if (current === "games") {
     const game = games()[cursor()];
@@ -220,16 +258,32 @@ export async function confirmCurrent(): Promise<void> {
     message.update(() => "按 X / Delete 结束选中的进程");
     return;
   }
-  const index = cursor();
-  if (index === 0) await invoke("sleep");
-  else if (index === 1) await invoke("volume_down");
-  else if (index === 2) await invoke("volume_up");
-  else if (index === 3) await invoke("volume_mute");
-  else if (index === 4) await invoke("cycle_audio_output");
-  else if (index === 5) await invoke("cycle_display_mode");
-  else {
-    const result = await invoke("repair_service", null, 320000);
-    if (typeof result === "string") message.update(() => result);
+  const item = powerItems()[cursor()];
+  if (!item) return;
+  switch (item.action) {
+    case "sleep":
+      await invoke("sleep");
+      break;
+    case "volume_down":
+      await invoke("volume_down");
+      break;
+    case "volume_up":
+      await invoke("volume_up");
+      break;
+    case "volume_mute":
+      await invoke("volume_mute");
+      break;
+    case "cycle_audio_output":
+      await invoke("cycle_audio_output");
+      break;
+    case "pick_display_mode":
+      await openDisplayPicker();
+      break;
+    case "repair_service": {
+      const result = await invoke("repair_service", null, 320000);
+      if (typeof result === "string") message.update(() => result);
+      break;
+    }
   }
 }
 
@@ -278,6 +332,14 @@ export function initQuick(): void {
     const list = data as DisplayInfo[] | null;
     if (Array.isArray(list)) displays.update(() => list);
   });
+  host.on("display_options", (data) => {
+    const response = data as DisplayOptionsResponse | null;
+    if (response && Array.isArray(response.options)) {
+      displayOptions.update(() => response.options);
+      const count = response.options.length;
+      if (count > 0 && displayPickerCursor() >= count) displayPickerCursor.set(0);
+    }
+  });
   host.on("message", (data) => {
     if (typeof data === "string") message.update(() => data);
   });
@@ -293,6 +355,10 @@ export function initQuick(): void {
   });
 
   host.on("back", () => {
+    if (displayPickerOpen()) {
+      closeDisplayPicker();
+      return;
+    }
     if (tab() === "windows") {
       const window = windows()[cursor()];
       if (window) {
@@ -314,16 +380,29 @@ export function initQuick(): void {
   host.on("nav", (data) => {
     const nav = data as { dx: number; dy: number } | null;
     if (!nav) return;
+    if (displayPickerOpen()) {
+      if (nav.dy === 0) return;
+      const now = Date.now();
+      if (now - lastNavAt < NAV_INTERVAL_MS) return;
+      lastNavAt = now;
+      const count = displayOptions().length;
+      if (count > 0) {
+        displayPickerCursor.set((displayPickerCursor() + (nav.dy > 0 ? 1 : -1) + count) % count);
+      }
+      return;
+    }
     const now = Date.now();
-    if (now - lastNavAt < NAV_INTERVAL_MS) return;
-    lastNavAt = now;
     if (nav.dx !== 0) {
+      if (now - lastTabSwitchAt < TAB_SWITCH_INTERVAL_MS) return;
+      lastTabSwitchAt = now;
       const index = TABS.indexOf(tab());
       const next = TABS[(index + (nav.dx > 0 ? 1 : -1) + TABS.length) % TABS.length];
       switchTab(next);
       return;
     }
     if (nav.dy !== 0) {
+      if (now - lastNavAt < NAV_INTERVAL_MS) return;
+      lastNavAt = now;
       const count = itemCount();
       if (count === 0) return;
       cursor.set((cursor() + (nav.dy > 0 ? 1 : -1) + count) % count);

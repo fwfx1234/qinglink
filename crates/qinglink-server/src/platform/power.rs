@@ -186,3 +186,23 @@ pub fn set_keep_awake(enabled: bool) -> anyhow::Result<()> {
     state.enabled.store(enabled, Ordering::Relaxed);
     Ok(())
 }
+
+/// 让系统进入睡眠或休眠；`hibernate` 为真时改为休眠。
+pub fn sleep(hibernate: bool) -> anyhow::Result<()> {
+    platform_impl::sleep(hibernate)
+}
+
+/// 计算本地时区每天 `hour:minute` 的下一次触发时刻（Unix 秒）。
+pub fn next_local_daily(hour: u8, minute: u8) -> anyhow::Result<i64> {
+    platform_impl::next_local_daily(hour, minute)
+}
+
+/// 设置一次性唤醒定时器，到点尝试把系统从睡眠中唤醒。
+pub fn set_wake_timer(unix_secs: i64) -> anyhow::Result<()> {
+    platform_impl::set_wake_timer(unix_secs)
+}
+
+/// 取消尚未触发的唤醒定时器。
+pub fn cancel_wake_timer() {
+    platform_impl::cancel_wake_timer()
+}

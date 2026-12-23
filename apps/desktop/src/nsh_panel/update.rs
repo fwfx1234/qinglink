@@ -1,6 +1,6 @@
 //! 管理窗口「程序更新」页的后端编排：检查、下载、安装。
 //!
-//! 复用 `updater` 模块已有的 GitHub 检查、SHA256 校验下载与自更新执行器链路。
+//! 复用 `updater` 模块已有的 GitHub / Gitee 双渠道检查、SHA256 校验下载与自更新执行器链路。
 //! 状态写入 `DesktopState::update`，前端轮询 `update_status` 显示进度；安装刻意
 //! 不自动执行——它会退出桌面端并要求 UAC，必须是一次明确的用户操作。
 
@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::thread;
 
 use crate::state::DesktopState;
-use crate::updater::{self, SharedUpdateState, download, github, install};
+use crate::updater::{self, SharedUpdateState, channels, download, install};
 
 /// 后台自动检查一次：发现更新则自动下载，安装仍由用户手动触发。
 ///
@@ -62,7 +62,7 @@ pub(crate) fn install(update: SharedUpdateState) -> Result<(), String> {
 /// 检查流程：拉取 release 列表；有新版本则记入状态并自动下载。
 fn run_check(update: &SharedUpdateState) {
     update.begin_check();
-    match github::check(qinglink_version::VERSION) {
+    match channels::check(qinglink_version::VERSION) {
         Ok(Some(info)) => {
             let changed = update.finish_check(info);
             // 换版本或首次发现才重新下载；同一版本已下载好时停在 ready，不重复下载。
@@ -81,7 +81,7 @@ fn run_check(update: &SharedUpdateState) {
 }
 
 /// 下载流程：按文件数回报进度，下载并校验完成后停在 ready 等待用户安装。
-fn run_download(update: &SharedUpdateState, info: &github::UpdateInfo) {
+fn run_download(update: &SharedUpdateState, info: &updater::release::UpdateInfo) {
     let data_dir = match qinglink_storage::AppPaths::resolve() {
         Ok(paths) => paths,
         Err(error) => {

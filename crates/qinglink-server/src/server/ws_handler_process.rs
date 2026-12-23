@@ -7,16 +7,14 @@ pub(super) fn handle(
 ) -> WsServerMessage {
     match req {
         // === Processes ===
-        WsClientRequest::GetProcesses {
-            search,
-            page,
-            page_size,
-            filter,
-            sort: _,
-        } => {
+        WsClientRequest::GetProcesses(query) => {
             let mut pm = crate::lock_unpoisoned(&state.process_manager);
-            let list =
-                pm.list_processes(search.as_deref(), *page, (*page_size).min(50), Some(filter));
+            let list = pm.list_processes(
+                query.search.as_deref(),
+                query.page,
+                query.page_size.min(50),
+                Some(&query.filter),
+            );
             WsServerMessage::Response(WsServerResponse::ProcessList(list))
         }
         WsClientRequest::GetForeground => {

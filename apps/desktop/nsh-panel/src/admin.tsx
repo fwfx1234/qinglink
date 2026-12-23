@@ -21,6 +21,7 @@ import {
 import { ADMIN_C as C } from "./types";
 import { Badge, Button, Card, DataRow, EmptyBlock, ErrorBanner, LoadState, RowActions, StatCard, ToggleRow } from "./admin_ui";
 import { appsPage } from "./admin_apps";
+import { powerScheduleCard } from "./admin_power_schedule";
 import { updatePage } from "./admin_update";
 import { devicesPage, logsPage } from "./admin_panels";
 
@@ -286,6 +287,8 @@ function settings() {
           onPress={() => { void action("debug_log", { enabled: !settings.debug_log }); }}
         />
       </Card>
+
+      {powerScheduleCard()}
 
       <Card title="维护" subtitle="关闭 / 重启服务会触发管理员权限提示（UAC）">
         <RowActions>

@@ -128,13 +128,26 @@ pub(super) fn run_action(
             state.settings.set_keep_awake(applied);
             Ok(JsonValue::from(applied))
         }
+        "set_power_schedule" => {
+            let schedule: qinglink_protocol::PowerSchedule = data
+                .get("schedule")
+                .cloned()
+                .ok_or_else(|| "缺少定时电源计划参数".to_string())
+                .and_then(|value| {
+                    serde_json::from_value(value)
+                        .map_err(|error| format!("定时电源计划格式无效：{error}"))
+                })?;
+            call(client, DesktopCommand::SetPowerSchedule { schedule })
+        }
         "debug_log" => {
-            state.logs.set_debug(enabled);
-            state.settings.set_debug_log(enabled);
+            // 先持久化再改镜像：持久化失败时界面与 Xbox 键行为必须保持一致，
+            // 否则会出现"界面已切换、实际未生效"的错乱状态。
             state
                 .preferences
                 .set_debug_logging(enabled)
                 .map_err(|error| format!("保存调试日志设置失败：{error}"))?;
+            state.logs.set_debug(enabled);
+            state.settings.set_debug_log(enabled);
             Ok(JsonValue::from(enabled))
         }
         "autostart" => {
@@ -148,12 +161,13 @@ pub(super) fn run_action(
             Ok(JsonValue::from(enabled))
         }
         "gamepad_panel" => {
-            // 先写镜像让 Xbox 键立即停止/恢复唤起，再持久化，下次启动沿用。
-            state.settings.set_gamepad_panel(enabled);
+            // 先持久化再改镜像：持久化失败时保持镜像不变，避免界面已切换、
+            // 但 Xbox 键唤起逻辑实际被关闭（或相反）的错乱。写入成功后镜像立即生效。
             state
                 .preferences
                 .set_gamepad_panel_enabled(enabled)
                 .map_err(|error| format!("保存手柄窗口设置失败：{error}"))?;
+            state.settings.set_gamepad_panel(enabled);
             Ok(JsonValue::from(enabled))
         }
         "clear_logs" => state

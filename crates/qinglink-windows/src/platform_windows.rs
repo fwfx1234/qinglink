@@ -72,6 +72,7 @@ mod window_state;
 #[path = "platform_windows_window_switch.rs"]
 mod window_switch;
 
+pub use crate::power::{cancel_wake_timer, next_local_daily, set_wake_timer};
 pub use app_catalog::search_installed_apps;
 pub use auto_unlock::auto_unlock;
 pub use display_modes::{get_displays, set_display_mode};

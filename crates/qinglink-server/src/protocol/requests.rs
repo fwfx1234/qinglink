@@ -7,6 +7,17 @@ include!("requests_settings.rs");
 include!("requests_windows.rs");
 include!("requests_events.rs");
 
+/// WebSocket 请求载荷模块，按领域拆分以避免枚举文件超长。
+#[path = "requests_ws_catalog.rs"]
+mod requests_ws_catalog;
+#[path = "requests_ws_device.rs"]
+mod requests_ws_device;
+
+use requests_ws_catalog::{
+    AddCustomDirQuery, AddScannedGamesQuery, ProcessQuery, UpdateCustomDirQuery,
+};
+use requests_ws_device::AddScannerAppQuery;
+
 /// 客户端上行请求枚举（`WsClientRequest`）所在的子模块。
 #[path = "requests_ws.rs"]
 mod requests_ws;

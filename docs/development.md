@@ -151,9 +151,11 @@ GitHub Actions 两条流水线按 tag 前缀分流，tag 是版本号唯一真�
 | `.github/workflows/desktop-release.yml` | `desktop-v<语义版本>+<构建号>` | tag 语义版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS` |
 | `.github/workflows/mobile-release.yml` | `mobile-v<语义版本>+<构建号>` | tag 版本 == `pubspec.yaml` 的 `version` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze` |
 | `.workflow/mobile-release.yml`（Gitee Go） | Gitee 仓库推送同名 `mobile-v*` tag | tag 版本 == `pubspec.yaml`，且取回的 APK 与清单 SHA-256 一致 | 不重编：把 GitHub Release 的 APK + 同名 `.apk.sha256` 发到同 tag 的 Gitee Release |
+| `.workflow/desktop-release.yml`（Gitee Go） | Gitee 仓库推送同名 `desktop-v*` tag | tag 语义版本 == `Cargo.toml`，且 `QingLink.exe` 与 `SHA256SUMS` 一致 | 不重编：把 GitHub Release 的 `QingLink.exe` + `SHA256SUMS` 发到同 tag 的 Gitee Release |
 
 Gitee 流水线刻意**搬运**而非重编：GitHub 那一条已经用固定密钥签好名并跑过
-`apksigner`、ZIP 与 zipalign 校验，换一台 runner 重编只会引入签名与工具链差异。
+`apksigner`、ZIP 与 zipalign 校验，桌面端也已内嵌固定版本的服务二进制，换一台 runner
+重编只会引入签名与工具链差异。
 tag 名先在本地 git 反查，取不到再按 `GITEE_COMMIT` 查 Gitee Tags API；手动执行或分支
 执行时提交不对应任何 tag，最后回退到最新的 `mobile-v*` tag。不依赖未公开的 tag 系统
 变量。脚本开头会关闭 xtrace，避免令牌被拼进 URL 后打到构建日志。
@@ -170,8 +172,8 @@ tag 名先在本地 git 反查，取不到再按 `GITEE_COMMIT` 查 Gitee Tags A
 令牌不会注入。`QL_GITHUB_OWNER` / `QL_GITHUB_REPO` / `QL_GITEE_OWNER` / `QL_GITEE_REPO`
 在 `variables` 里按镜像仓库实际路径调整。
 
-移动端更新会并发查询 GitHub 与 Gitee：任一渠道可用即可升级，版本相同优先 Gitee。
-桌面端仍只查 GitHub，暂不做 Gitee 渠道。
+移动端与桌面端均并发查询 GitHub 与 Gitee：任一渠道可用即可升级，版本高者优先，
+版本相同优先 Gitee（国内下载更快）；下载与 SHA-256 校验始终回到命中该 release 的渠道。
 
 桌面流水线把 tag 里的构建号写入 `QINGLINK_CI_BUILD_NUMBER`（见 §2.4），否则 CI checkout
 后文件时间全变、指纹自增会让产物版本与 tag 对不上。**新增更新相关代码时**，发布前记得：

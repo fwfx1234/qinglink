@@ -1,0 +1,187 @@
+# QingLink 桌面端 Gitee 发布流水线
+#
+# 触发：推送 `desktop-v<版本>` 标签，例如 `desktop-v1.0.0+126`。tag 与 GitHub
+# Actions 共用，是版本号的唯一真相源；两边都校验 tag 与 Cargo.toml 一致。
+#
+# 与移动端流水线一样刻意"搬运"而不是重新构建：GitHub 已产出带内嵌服务资源的
+# QingLink.exe 与 SHA256SUMS，换一台 Gitee runner 重编只会引入工具链差异。
+# 本流水线只做三件事：从对应 GitHub Release 取回资产 → 核对 SHA-256 →
+# 以同名 tag 发布到 Gitee Release，供国内客户端快速下载。
+#
+# 前提：在 Gitee Go 流水线变量里配置 QL_GITEE_TOKEN（私人访问令牌，需仓库
+# 读写权限；GITEE_ / GO_ 是系统保留前缀，不能用作自定义变量名）。
+# GitHub Release 尚未就绪时流水线会失败，等 GitHub Actions 跑完再重跑即可；
+# 重跑会复用已存在的 Gitee Release，不重复建 tag 或重复附加资产。
+
+version: '1.0'
+name: desktop-release-gitee
+displayName: 桌面端发布（Gitee）
+
+triggers:
+  push:
+    tags:
+      prefix:
+        - desktop-v
+
+# GITEE_ / GO_ 是 Gitee Go 系统保留前缀，自定义变量名统一用 QL_ 前缀。
+variables:
+  QL_GITHUB_OWNER: fwfx1234
+  QL_GITHUB_REPO: qinglink
+  QL_GITEE_OWNER: fwfx1234
+  QL_GITEE_REPO: qinglink
+
+# 密文变量引用：平台规范化 YAML 会把它列为 ref_variable，不要删除，
+# 否则 QL_GITEE_TOKEN 不会被注入到流水线环境。
+ref_variable:
+  - QL_GITEE_TOKEN
+
+stages:
+  - name: publish
+    displayName: 校验并发布到 Gitee Release
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@gcc
+        name: publish_desktop_release
+        displayName: 校验资产并上传
+        gccVersion: 10.3
+        commands: |
+          set -euo pipefail
+          # Gitee Go 默认打开 xtrace，会把令牌拼进 URL 打到日志里；整段关闭回显，
+          # 关键步骤用 echo 明确报进度。
+          set +x
+
+          if [[ -z "${QL_GITEE_TOKEN:-}" ]]; then
+            echo "请在 Gitee Go 流水线变量中配置 QL_GITEE_TOKEN（需仓库读写权限）" >&2
+            exit 1
+          fi
+
+          # Gitee Go 没有公开的 tag 名系统变量。先试本地 git（tag 触发时 checkout
+          # 可能是浅克隆，先补拉 tags）；再按 GITEE_COMMIT 查 Gitee Tags API；
+          # 手动执行 / 分支执行时提交不对应任何 tag，最后回退到最新的 desktop-v tag。
+          git fetch --force --quiet origin '+refs/tags/*:refs/tags/*' 2>/dev/null || true
+          TAG=$(git tag --points-at HEAD 2>/dev/null | grep '^desktop-v' | head -n 1 || true)
+          if [[ -z "$TAG" ]]; then
+            TAG=$(git describe --tags --exact-match HEAD 2>/dev/null | grep '^desktop-v' || true)
+          fi
+          HEAD_SHA="${GITEE_COMMIT:-$(git rev-parse HEAD)}"
+          if [[ -z "$TAG" ]]; then
+            echo "git 未找到 tag，改用 Gitee Tags API 按提交 $HEAD_SHA 反查"
+            if curl -fsS \
+                "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/tags?access_token=${QL_GITEE_TOKEN}&per_page=100" \
+                -o gitee-tags.json; then
+              TAG=$(jq -r --arg sha "$HEAD_SHA" '
+                [.[] | select(.name | startswith("desktop-v"))
+                     | .commit.sha as $tagsha
+                     | select($tagsha == $sha or ($tagsha | startswith($sha)) or ($sha | startswith($tagsha)))
+                     | .name] | first // empty' gitee-tags.json)
+            else
+              echo "Gitee Tags API 查询失败" >&2
+            fi
+          fi
+          if [[ -z "$TAG" && -f gitee-tags.json ]]; then
+            echo "提交 $HEAD_SHA 未命中任何 desktop-v tag，回退到最新的 desktop-v tag"
+            TAG=$(jq -r '
+              def release_key:
+                .name | sub("^desktop-v"; "") | split("+") as $p
+                | [($p[0] | split(".") | map(tonumber? // 0) | .[0:3]),
+                   (($p[1]? // "0") | tonumber? // 0)] | flatten;
+              [.[] | select(.name | startswith("desktop-v"))]
+              | sort_by(release_key) | last | .name // empty' gitee-tags.json)
+          fi
+          if [[ -z "$TAG" ]]; then
+            echo "无法解析 desktop-v 标签（提交 $HEAD_SHA）" >&2
+            exit 1
+          fi
+          echo "本次发布 tag：$TAG"
+
+          VERSION="${TAG#desktop-v}"
+          if [[ ! "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)$ ]]; then
+            echo "tag 格式错误：$TAG，应为 desktop-v<语义版本>+<构建号>" >&2
+            exit 1
+          fi
+          CARGO_VERSION=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          if [[ "${CARGO_VERSION%%+*}" != "${VERSION%%+*}" ]]; then
+            echo "tag 语义版本 ${VERSION%%+*} 与 Cargo.toml $CARGO_VERSION 不一致" >&2
+            exit 1
+          fi
+
+          echo "=== 读取 GitHub Release $TAG ==="
+          GH_API="https://api.github.com/repos/${QL_GITHUB_OWNER}/${QL_GITHUB_REPO}/releases/tags/${TAG}"
+          curl -fsSL --retry 3 --retry-delay 5 "$GH_API" -o github-release.json
+
+          for asset in QingLink.exe SHA256SUMS; do
+            URL=$(jq -r --arg name "$asset" '[.assets[]? | select(.name == $name) | .browser_download_url] | first // empty' github-release.json)
+            if [[ -z "$URL" ]]; then
+              echo "GitHub Release 缺少 $asset，请先等 GitHub Actions 发布完成" >&2
+              exit 1
+            fi
+            curl -fsSL --retry 3 --retry-delay 5 "$URL" -o "$asset"
+          done
+          BODY=$(jq -r '.body // ""' github-release.json)
+
+          echo "=== 校验 QingLink.exe 与 SHA256SUMS ==="
+          EXPECTED=$(awk 'NF { print $1; exit }' SHA256SUMS)
+          ACTUAL=$(sha256sum QingLink.exe | awk '{print $1}')
+          if [[ ! "$EXPECTED" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "校验清单里的哈希无效：$EXPECTED" >&2
+            exit 1
+          fi
+          if [[ "${EXPECTED,,}" != "${ACTUAL,,}" ]]; then
+            echo "QingLink.exe 校验失败：清单 $EXPECTED，实际 $ACTUAL" >&2
+            exit 1
+          fi
+          echo "SHA-256 校验通过：$ACTUAL"
+
+          echo "=== 创建/复用 Gitee Release $TAG ==="
+          PAYLOAD=$(mktemp)
+          jq -n \
+            --arg token "$QL_GITEE_TOKEN" \
+            --arg tag "$TAG" \
+            --arg name "QingLink 桌面端 $VERSION" \
+            --arg body "$BODY" \
+            --arg commit "${GITEE_COMMIT:-master}" \
+            '{access_token: $token, tag_name: $tag, name: $name, body: $body,
+              prerelease: false, target_commitish: $commit}' > "$PAYLOAD"
+          if ! curl -fsS -X POST \
+              "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases" \
+              -H 'Content-Type: application/json;charset=UTF-8' \
+              --data-binary "@$PAYLOAD" -o gitee-release.json; then
+            echo "创建 Gitee Release 失败，API 响应：" >&2
+            cat gitee-release.json >&2 2>/dev/null || true
+            echo "尝试复用同名 release" >&2
+          fi
+          RELEASE_ID=$(jq -r '.id // empty' gitee-release.json 2>/dev/null || true)
+          if [[ -z "$RELEASE_ID" ]]; then
+            curl -fsS \
+              "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases?access_token=${QL_GITEE_TOKEN}&per_page=100" \
+              -o gitee-releases.json
+            RELEASE_ID=$(jq -r --arg tag "$TAG" '[.[] | select(.tag_name == $tag) | .id] | first // empty' gitee-releases.json)
+          fi
+          if [[ -z "$RELEASE_ID" ]]; then
+            echo "无法创建或找到 Gitee Release：$TAG" >&2
+            exit 1
+          fi
+          rm -f "$PAYLOAD"
+
+          echo "=== 上传资产（Release ID $RELEASE_ID）==="
+          RELEASE_JSON=$(mktemp)
+          curl -fsS \
+            "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases/${RELEASE_ID}?access_token=${QL_GITEE_TOKEN}" \
+            -o "$RELEASE_JSON"
+          for asset in QingLink.exe SHA256SUMS; do
+            EXISTS=$(jq -r --arg name "$asset" '[.assets[]? | select(.name == $name)] | length' "$RELEASE_JSON")
+            if [[ "$EXISTS" != "0" ]]; then
+              echo "资产已存在，跳过：$asset"
+              continue
+            fi
+            curl -fsS -X POST \
+              "https://gitee.com/api/v5/repos/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases/${RELEASE_ID}/attach_files" \
+              -F "access_token=${QL_GITEE_TOKEN}" \
+              -F "file=@${asset};filename=${asset}" \
+              -o /dev/null
+            echo "已上传 $asset"
+          done
+          rm -f "$RELEASE_JSON"
+
+          echo "Gitee Release: https://gitee.com/${QL_GITEE_OWNER}/${QL_GITEE_REPO}/releases/tag/${TAG}"

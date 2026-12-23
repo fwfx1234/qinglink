@@ -20,6 +20,7 @@ pub mod ws_request_handler;
 mod catalog;
 mod launch_display;
 mod lifecycle;
+mod power_schedule;
 mod process_icon;
 mod state;
 mod window_cache;

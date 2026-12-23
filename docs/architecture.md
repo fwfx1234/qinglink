@@ -79,6 +79,7 @@
 | PC 身份、配对 PIN | `%ProgramData%\QingLink\config\` | 服务 | |
 | 桌面端设置（调试日志、手柄窗口） | `%LOCALAPPDATA%\QingLink\qinglink.db` → `settings` | 桌面端 | 每用户 |
 | 保持唤醒开关 | `%ProgramData%\QingLink\qinglink.db` → `settings.power.keep_awake` | 服务 | 全局，桌面端与移动端共用 |
+| 定时休眠与唤醒计划 | `%ProgramData%\QingLink\qinglink.db` → `settings.power.schedule`、`settings.power.sleep_deadline` | 服务 | 全局，桌面端与移动端共用；由后台调度线程执行 |
 | 桌面端日志文本（可读，也是唯一的历史） | `%LOCALAPPDATA%\QingLink\logs\qinglink.<日期>.log` | 桌面端 | 按天轮转，长期保留 |
 | 服务端日志文本 | `%ProgramData%\QingLink\logs\QingLinkService.log.<日期>` | 服务 | 桌面端**只读**直读，不经命名管道 |
 | 移动端首页快捷键 | 手机 `SharedPreferences` → `home_shortcuts` | 移动端 | 最多保存 12 个组合及加入顺序；方案页可直接固定或移除，触发仍通过服务端 `key_event` |
@@ -241,7 +242,7 @@ apps/desktop/src/
 │   ├── games.rs         游戏列表、图标缓存、最近启动、启动/结束
 │   ├── icon.rs          图标载荷 → data: URL；ICO 容器经解码转 PNG，失败保留 image/x-icon 兜底
 │   ├── keyboard.rs      键盘轮询（方向 / Tab / Enter / Esc / Y）映射为与手柄同一套 host 事件
-│   ├── media.rs         音量输出通道切换与分辨率切换 host handler（本机 Win32 直接调用）
+│   ├── media.rs         音量输出通道切换与精简分辨率候选选择 host handler（本机 Win32 直接调用）
 │   └── system.rs        窗口/进程枚举与分组、图标解析与缓存、结束进程/关窗
 ├── nsh_admin.rs         托盘左键打开的完整管理窗口：普通可最小化窗口 + 同一 bundle（mode=admin），非模态可与面板并存
 ├── state.rs             桌面端共享状态：设置镜像、安全输入安装状态、日志系统与偏好
@@ -280,7 +281,10 @@ apps/desktop/src/
 │   └── system.rs        组装完成的日志系统：内存 sink + 运行时级别开关
 ├── updater/             自更新执行器（见 9.5）
 │   ├── mod.rs           UpdatePhase 状态机 + 快照视图 + 后台任务调度
-│   ├── github.rs        Releases API 查询与 tag 解析
+│   ├── channels.rs      GitHub / Gitee 双渠道并发检查与择优
+│   ├── release.rs       GitHub / Gitee 通用的 release 解析、选版与资产匹配
+│   ├── github.rs        GitHub Releases API 查询
+│   ├── gitee.rs         Gitee Releases API 查询
 │   ├── http.rs          进程内 WinHTTP 的最小 HTTPS GET（不派生子进程）
 │   ├── checksum.rs      `SHA256SUMS` 解析与校验
 │   ├── download.rs      下载落盘 + 按清单哈希核对
@@ -330,6 +334,7 @@ apps/desktop/src/
 | `GetSnapshot { desktop_unlocked }` | 暂停/网络/待配对 | — |
 | `SetPaused { paused }` | 暂停对外服务 | `pause` |
 | `SetKeepAwake { enabled }` | 保持唤醒开关（开关由服务常驻线程持有） | `keep_awake` |
+| `GetPowerSchedule` / `SetPowerSchedule { schedule }` | 定时休眠与唤醒计划（服务统一持久化并调度） | `power_schedule` |
 | `CancelPairing { pairing_id }` | 取消配对 | `pairing` |
 | `ListDevices { offset, limit }` | 设备分页（含总数） | `devices` |
 | `RevokeDevice { device_id }` | 撤销并断开连接 | `devices` |
@@ -432,10 +437,12 @@ apps/desktop/src/
   全量模式校验，存量低分辨率配置不受影响。规则与取舍见
   [`protocol/v2.md`](../protocol/v2.md)「显示设置」。
 
-上述读状态能力复用既有请求与事件通道，不新增 `requests_ws.rs` 的请求枚举——那个文件
-在 500 行硬上限之上，只许变短。保持唤醒是例外：它新增 `get_keep_awake` /
-`set_keep_awake` 两个请求类型，同时清掉 `Option` 字段上冗余的 `#[serde(default)]`
-（serde 对 `Option` 字段本就允许缺失），使该文件净减 4 行，仍满足 §2.3 的"只减不增"。
+上述读状态能力复用既有请求与事件通道，不新增 `requests_ws.rs` 的请求枚举。保持唤醒与
+定时电源计划新增 `get_keep_awake` / `set_keep_awake` / `get_power_schedule` /
+`set_power_schedule` 四个请求类型；为让 `requests_ws.rs` 降到 500 行硬上限以内并移出
+§2.3 清单，字段较多的 `GetProcesses` / `AddScannedGames` / `AddCustomDir` /
+`UpdateCustomDir` / `AddScannerApp` 载荷已按职责拆到 `requests_ws_catalog.rs` 与
+`requests_ws_device.rs`，枚举变体改为引用这些具名载荷类型，线格式不变。
 
 单次响应帧上限 64 KiB（命名管道帧限制），因此分页函数会**按序列化后的字节数**
 收缩当前页并返回精确的 `next_offset`，绝不静默丢行。
@@ -744,10 +751,11 @@ view.load(bundle.into());
 （魔数 `00 00 01 00`）经 `base64_image_to_icon_base64` 解码转成 PNG，失败时保留
 `data:image/x-icon` 兜底。缓存按游戏 id 与 `icon_updated_at`、窗口/进程按 exe 路径进行。
 
-`nsh.json` 当前声明的 host 能力共 32 项：基础面板与系统动作、`admin_snapshot` / `admin_apps` /
+`nsh.json` 当前声明的 host 能力共 33 项：基础面板与系统动作、`admin_snapshot` / `admin_apps` /
 `admin_app_icons` / `admin_icon_candidates` / `admin_devices` / `admin_logs` / `admin_action`，
 程序更新 `update_status` / `update_check` / `update_download` / `update_install`，
-以及媒体控制 `get_audio_outputs` / `cycle_audio_output` / `get_displays` / `cycle_display_mode`。
+以及媒体控制 `get_audio_outputs` / `cycle_audio_output` / `get_displays` /
+`get_display_options` / `apply_display_mode`。
 
 **图标载荷预算与服务端一致**：规范化与协议共用 `MAX_ICON_BYTES = 40 KiB`（解码后；base64
 约 53 KiB）。桌面管理 IPC 的单帧是 64 KiB（按序列化 JSON 计），旧预算 128 KiB 的载荷
@@ -770,8 +778,10 @@ view.load(bundle.into());
 
 - **手柄**：主循环每拍（`nsh_panel::tick`）读共享 XInput 缓存并转成语义事件：LB/RB 切页签、
   方向键移动自绘光标、A 确认、B 返回 / 关窗口、Y 切进程筛选、**X 结束进程**（进程页当前
-  选中项，`request_kill` 事件，与确认键解耦防误触）、Xbox 键关闭。所有按钮只认物理上升沿，
-  `previous` 初次采样含当前键态；Guide 键锁存到物理松开，`clear_pending()` 排空积压事件，
+  选中项，`request_kill` 事件，与确认键解耦防误触）、Xbox 键关闭。所有按钮先经
+  `nsh_panel/button_edge.rs` 连续稳定 40ms 采样再取上升沿（滤除肩键微动弹跳与 XInput 单帧
+  丢位造成的切页连击），初值含当前键态；前端另对切页签做 120ms 节流，列表滚动仍为 20ms
+  以免影响摇杆连发。Guide 键锁存到物理松开，`clear_pending()` 排空积压事件，
   避免“关闭后立刻重新打开”。**摇杆只做列表上下滚动**：在轮询线程按 8000 吸附 / 5000
   释放的滞回把 Y 轴换算成滚动方向（-1/0/+1），两根摇杆取 Y 偏转更大者、每根轴取所有手柄
   中偏转最大者（防止手柄不在首槽位时摇杆失效）；XInput 的 Y 轴向上为正 → 列表上一项。
@@ -794,8 +804,10 @@ view.load(bundle.into());
 
 媒体控制由 `nsh_panel/media.rs` 的 host handler 实现：`get_audio_outputs` / `get_displays`
 主动推送当前输出通道与显示器模式快照；`cycle_audio_output` 在枚举到的输出设备中把
-默认设备切到下一个并重新读取；`cycle_display_mode` 在主显示器 `modes` 列表里切到当前
-分辨率 / 刷新率的下一项，150ms 后重新读取并推送结果。两者均调用
+默认设备切到下一个并重新读取。分辨率切换不再全量循环：选择「切换分辨率」后进入专用
+选择视图，`get_display_options` 按分辨率档位把同一分辨率的多个刷新率压成最多 2 条
+（最高刷新率 + 当前模式），合计不超过 8 条候选；手柄上下选、A 确认，由
+`apply_display_mode` 按序号应用并重新读取推送结果。两者均调用
 `qinglink_windows::platform_windows` 的实现并向前端推送 `message` 提示。
 
 ### 8.5 完整管理窗口
@@ -813,8 +825,14 @@ view.load(bundle.into());
 撤销与取消配对，待确认配对显示 PIN；日志页支持搜索、查询与清空内存日志；程序更新页
 展示当前/最新版本、更新说明、下载进度与错误，提供检查/下载/安装按钮（见 §9.5）。设置页的
 开机自启（注册表）、手柄窗口（持久化偏好，关闭后 Xbox 键不再唤起手柄面板）、保持唤醒
-（服务进程）、调试日志（持久化偏好）与诊断页的重启服务、安装状态均通过 `admin_bridge.rs`
+（服务进程）、定时休眠与定时唤醒（服务进程统一持久化与调度，与手机端共用一份计划）、
+调试日志（持久化偏好）与诊断页的重启服务、安装状态均通过 `admin_bridge.rs`
 的 host handler 完成：
+
+设置类开关（手柄窗口、调试日志）一律**先持久化成功再更新内存镜像**：持久化失败时镜像
+保持不变，避免界面已切换、Xbox 键唤起逻辑却已改变的错乱。持久化偏好写入若首次报
+`attempt to write a readonly database`（长连接可能因数据库文件被外部检查点/替换而失效），
+`Preferences` 会丢弃连接池、重建连接重试一次（`DatabaseService::recycle`）。
 
 `admin_snapshot` / `admin_apps` / `admin_app_icons` / `admin_icon_candidates` /
 `admin_devices` / `admin_logs` / `admin_action` / `update_status` / `update_check` /
@@ -973,11 +991,12 @@ view.load(bundle.into());
 `mobile-v<语义版本>+<构建号>`。桌面端只认前者，移动端只认后者，互不干扰。检查时拉取
 releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌面）或
 `ParsedVersion`（移动端）比较；`+` 后的构建号参与比较——它是源码改动的递增序号。
-桌面端只查 GitHub；移动端并发查 GitHub 与 Gitee（同 tag、同文件名，Gitee 流水线只做
-搬运），单渠道失败降级，版本相同优先可安装者、再优先 Gitee，下载与校验回到命中渠道。
+桌面端与移动端均并发查 GitHub 与 Gitee（同 tag、同文件名，Gitee 流水线只做搬运），
+单渠道失败降级，版本高者优先，版本相同优先可安装者（移动端）、再优先 Gitee（国内下载
+更快）；下载与校验始终回到命中渠道，不跨渠道混用地址。
 
 桌面端在管理窗口「程序更新」页提供完整的检查/下载/安装入口（见 17.9 节界面分区）：
-`nsh_panel/update.rs` 复用 `updater/` 的 GitHub 查询、清单校验与下载模块，状态写入
+`nsh_panel/update.rs` 复用 `updater/` 的双渠道查询、清单校验与下载模块，状态写入
 `DesktopState::update`（`SharedUpdateState`），前端经 `update_status` 轮询进度，
 `update_check` / `update_download` / `update_install` 三个动作分别派生后台线程。启动阶段
 `bootstrap` 自动检查一次；发现新版本即自动下载并校验，停在 `ready` 等待用户手动安装。

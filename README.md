@@ -40,7 +40,7 @@
 ### 操作电脑
 
 - **触控板与键盘**：轻点左键、双指滚动、长按右键、长按拖动；手机键盘直接输入到电脑。
-- **窗口与电源**：切换/最小化/最大化窗口；关机、重启、睡眠、锁屏。
+- **窗口与电源**：切换/最小化/最大化窗口；关机、重启、睡眠、锁屏；定时休眠与定时唤醒（桌面端管理窗口与手机端共享计划）。
 - **屏幕与声音**：切换主显示器分辨率与刷新率、选择音频输出设备。
 - **文件浏览**：在手机上翻电脑的目录，挑程序、挑图标、挑扫描范围，不用记路径。
 - **一键复制粘贴**：在电脑上执行 Ctrl+C / Ctrl+V，不用把手机变成输入设备。
@@ -92,8 +92,11 @@
    （也可在管理窗口「概览」页点同一操作）；
 3. 在 UAC 对话框点「是」，服务装到 `%ProgramFiles%\QingLink\Input` 并登记桌面端身份。
 
-> 桌面端不再自动检查更新；需要升级时手动下载新 `QingLink.exe`，新 exe 的
+> 桌面端可在管理窗口「程序更新」页检查更新（同时查询 GitHub 与 Gitee，自动择优
+> 并校验 `SHA256SUMS`），也可手动下载新 `QingLink.exe` 替换；新 exe 的
 > `--self-update` 执行器会覆盖旧文件并重新登记服务信任。
+> [GitHub](https://github.com/fwfx1234/qinglink/releases) 与
+> [Gitee](https://gitee.com/fwfx1234/qinglink/releases) 两侧发布同一份安装包。
 
 ### 2. 手机端（Android）
 
@@ -276,7 +279,7 @@ QingLink 是独立项目，不依赖 QingQi crate，也不向 QingQi 主程序�
 | [`docs/development.md`](docs/development.md) | 构建、运行、`--self-check` 自检、排障、改动约定 |
 | [`apps/desktop/nsh-panel/nsh.json`](apps/desktop/nsh-panel/nsh.json) | nsh 面板项目元数据与 `capabilities.host` 白名单 |
 | [`protocol/v2.md`](protocol/v2.md) | 手机与电脑之间的协议（配对、发现、控制） |
-| [`protocol/requests.md`](protocol/requests.md) | 上行请求索引：95 个请求类型的线格式名、载荷字段与错误码 |
+| [`protocol/requests.md`](protocol/requests.md) | 上行请求索引：97 个请求类型的线格式名、载荷字段与错误码 |
 | [`protocol/README.md`](protocol/README.md) | 跨语言 DTO 说明与 schema / fixtures 的使用方式 |
 | [`apps/mobile/README.md`](apps/mobile/README.md) | 手机端配对、设置与开发说明 |
 | [`docs/design/DESIGN-SPEC.md`](docs/design/DESIGN-SPEC.md) | 界面规格：颜色令牌、字号、尺寸与屏 → 代码映射 |

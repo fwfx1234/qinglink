@@ -53,13 +53,12 @@
 
 ### 2.3 既有超限文件清单（只许减少）
 
-当前仍有 **3 个**文件超出所属类型上限。**这份清单就是棘轮**：清单内的文件只允许变短。
+当前仍有 **2 个**文件超出所属类型上限。**这份清单就是棘轮**：清单内的文件只允许变短。
 
 | 文件 | 当前行数 | 上限 |
 | --- | --- | --- |
 | `apps/mobile/lib/src/screens/scan_folder_screen.dart` | 659 | 500 |
 | `apps/mobile/lib/src/screens/pairing_screen.dart` | 650 | 500 |
-| `crates/qinglink-server/src/protocol/requests_ws.rs` | 529 | 500 |
 
 行数按 §2.1 的口径统计：`tests/`、`*_test.*` 与生成目录不计入。
 
@@ -223,7 +222,7 @@ exe，并按约定从 `apps/desktop/assets/input/` 或 `target/{debug,release}/`
 | 指标 | 值 |
 | --- | --- |
 | 硬上限 / 警戒线 | 500 行（`.tsx` 400）/ 400 行 |
-| §2.3 清单内的超限文件 | 3 |
+| §2.3 清单内的超限文件 | 2 |
 | 清单内最大文件 | `apps/mobile/lib/src/screens/scan_folder_screen.dart`（659 行） |
 
 §2.3 的表格是权威数据；本表是快照，拆分或新增后应同步更新这两行（§3.2）。

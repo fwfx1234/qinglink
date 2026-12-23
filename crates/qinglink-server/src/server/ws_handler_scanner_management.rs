@@ -8,21 +8,14 @@ pub(super) fn handle(
 ) -> WsServerMessage {
     match req {
         // === Scanner App Management ===
-        WsClientRequest::AddScannerApp {
-            name,
-            exe_path,
-            category,
-            icon_base64,
-            source,
-            args,
-        } => handle_add_app(
+        WsClientRequest::AddScannerApp(query) => handle_add_app(
             state,
-            name,
-            exe_path,
-            category,
-            icon_base64.as_deref(),
-            source.as_deref(),
-            args,
+            &query.name,
+            &query.exe_path,
+            &query.category,
+            query.icon_base64.as_deref(),
+            query.source.as_deref(),
+            &query.args,
         ),
         WsClientRequest::UpdateScannerApp(query) => handle_update_app(state, query),
         WsClientRequest::DeleteScannerApp { id } => handle_delete_app(state, id),

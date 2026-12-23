@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::PendingPairing;
+use crate::PowerScheduleStatus;
 
 /// 服务运行状态快照。
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -43,6 +44,11 @@ pub struct ServiceSnapshot {
     /// 桌面端此时不改写界面上的开关。
     #[serde(default)]
     pub keep_awake: Option<bool>,
+    /// 定时休眠与定时唤醒计划及下次触发时刻，是桌面端与移动端共用的唯一状态源。
+    ///
+    /// 与 `keep_awake` 同样的可选约定：旧服务不返回时为 `None`。
+    #[serde(default)]
+    pub power_schedule: Option<PowerScheduleStatus>,
 }
 
 /// 手写的 `Debug`：`pending_pairing` 只输出非敏感字段，PIN 永不出现在日志中。
@@ -68,6 +74,7 @@ impl std::fmt::Debug for ServiceSnapshot {
             .field("scan", &self.scan)
             .field("app_version", &self.app_version)
             .field("keep_awake", &self.keep_awake)
+            .field("power_schedule", &self.power_schedule)
             .finish()
     }
 }

@@ -13,12 +13,13 @@ pub(super) fn handle(
         } => rename_scanner_app(state, id, original_name, new_name),
         WsClientRequest::LaunchScannerApp { id } => launch_scanner_app(state, id),
         WsClientRequest::ScanGameDirectory { path, kind } => scan_game_directory(state, path, kind),
-        WsClientRequest::AddScannedGames {
-            path,
-            exe_paths,
-            names,
-            kind,
-        } => add_scanned_games(state, path, exe_paths, names, kind),
+        WsClientRequest::AddScannedGames(query) => add_scanned_games(
+            state,
+            &query.path,
+            &query.exe_paths,
+            &query.names,
+            &query.kind,
+        ),
 
         _ => super::unrouted_request(),
     }

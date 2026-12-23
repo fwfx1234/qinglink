@@ -12,13 +12,16 @@ use std::time::Instant;
 
 use serde::Serialize;
 
-use github::UpdateInfo;
+use release::UpdateInfo;
 
+pub mod channels;
 pub mod checksum;
 pub mod download;
+pub mod gitee;
 pub mod github;
 pub mod http;
 pub mod install;
+pub mod release;
 pub mod self_update;
 
 /// 更新流程阶段，序列化给前端的稳定字符串。
@@ -28,7 +31,7 @@ pub enum UpdatePhase {
     /// 未检查过。
     #[default]
     Idle,
-    /// 正在请求 GitHub。
+    /// 正在检查 GitHub / Gitee。
     Checking,
     /// 已是最新版本。
     UpToDate,
@@ -52,6 +55,8 @@ pub struct UpdateView {
     pub current_version: String,
     /// 发现的最新版本（available/downloading/ready 时有值）。
     pub latest_version: Option<String>,
+    /// 该更新来自哪个渠道（GitHub / Gitee）。
+    pub channel: Option<String>,
     /// release 页面地址。
     pub release_url: Option<String>,
     /// 更新说明。
@@ -76,6 +81,7 @@ impl Default for UpdateView {
             phase: UpdatePhase::Idle,
             current_version: qinglink_version::VERSION.to_string(),
             latest_version: None,
+            channel: None,
             release_url: None,
             notes: String::new(),
             progress: 0,
@@ -130,6 +136,7 @@ impl SharedUpdateState {
             inner.view.phase = UpdatePhase::UpToDate;
             inner.view.busy = false;
             inner.view.latest_version = None;
+            inner.view.channel = None;
             inner.discovered = None;
         });
     }
@@ -146,6 +153,7 @@ impl SharedUpdateState {
             inner.view.phase = UpdatePhase::Available;
             inner.view.busy = false;
             inner.view.latest_version = Some(info.version.clone());
+            inner.view.channel = Some(info.channel.label().to_string());
             inner.view.release_url = Some(info.release_url.clone());
             inner.view.notes = info.notes.clone();
             // 换版本时清零旧的下载进度。

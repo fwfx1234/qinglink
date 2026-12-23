@@ -9,6 +9,7 @@ import '../widgets/app_ui.dart';
 import 'control_center/display_mode_sheet.dart';
 import 'control_center/display_section.dart';
 import 'control_center/keep_awake_section.dart';
+import 'control_center/power_schedule_section.dart';
 import '../widgets/app_sheet.dart';
 
 class ControlCenterScreen extends ConsumerStatefulWidget {
@@ -32,6 +33,7 @@ class _ControlCenterScreenState extends ConsumerState<ControlCenterScreen> {
       system.refreshAudioOutputs();
       system.refreshForeground();
       system.refreshKeepAwake();
+      system.refreshPowerSchedule();
     });
   }
 
@@ -83,6 +85,8 @@ class _ControlCenterScreenState extends ConsumerState<ControlCenterScreen> {
             const SizedBox(height: 12),
             const KeepAwakeSection(),
             const SizedBox(height: 12),
+            const PowerScheduleSection(),
+            const SizedBox(height: 12),
             _PowerSection(
               onSleep: () => confirmPowerAction(context, ref, 'sleep'),
               onRestart: () => confirmPowerAction(context, ref, 'restart'),
@@ -102,6 +106,7 @@ class _ControlCenterScreenState extends ConsumerState<ControlCenterScreen> {
     system.refreshAudioOutputs();
     system.refreshForeground();
     system.refreshKeepAwake();
+    system.refreshPowerSchedule();
   }
 
   Future<void> _pickAudioOutput() async {

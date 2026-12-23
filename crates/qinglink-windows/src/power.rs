@@ -1,6 +1,10 @@
 #[cfg(target_os = "windows")]
 mod imp {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use anyhow::Context;
+    use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, SYSTEMTIME};
     use windows::Win32::System::Power::{
         ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, EXECUTION_STATE, SetSuspendState,
         SetThreadExecutionState,
@@ -9,7 +13,125 @@ mod imp {
     use windows::Win32::System::Shutdown::{
         EWX_LOGOFF, ExitWindowsEx, InitiateSystemShutdownExW, LockWorkStation, SHUTDOWN_REASON,
     };
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    use windows::Win32::System::Threading::{CreateWaitableTimerW, SetWaitableTimer};
+    use windows::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+    };
     use windows::core::PCWSTR;
+
+    /// Unix 纪元与 Windows FILETIME 纪元（1601-01-01）之间相差的秒数。
+    const WINDOWS_EPOCH_DIFF_SECS: i64 = 11_644_473_600;
+    /// `SetWaitableTimer` 的 `fResume` 不受支持时，`GetLastError` 返回该值。
+    const ERROR_NOT_SUPPORTED: u32 = 50;
+
+    fn unix_now() -> anyhow::Result<i64> {
+        Ok(SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .context("系统时间早于 Unix 纪元")?
+            .as_secs() as i64)
+    }
+
+    /// Unix 秒转换为 FILETIME 的 100 纳秒刻度数；`SetWaitableTimer` 直接接收该值。
+    fn unix_to_ticks(unix_secs: i64) -> i64 {
+        (unix_secs + WINDOWS_EPOCH_DIFF_SECS).saturating_mul(10_000_000)
+    }
+
+    fn unix_to_filetime(unix_secs: i64) -> FILETIME {
+        let ticks = unix_to_ticks(unix_secs) as u64;
+        FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        }
+    }
+
+    fn systemtime_to_unix(value: &SYSTEMTIME) -> anyhow::Result<i64> {
+        let mut filetime = FILETIME::default();
+        unsafe { SystemTimeToFileTime(value, &mut filetime)? };
+        let ticks = (u64::from(filetime.dwHighDateTime) << 32) | u64::from(filetime.dwLowDateTime);
+        Ok((ticks / 10_000_000) as i64 - WINDOWS_EPOCH_DIFF_SECS)
+    }
+
+    /// 计算本地时区每天 `hour:minute` 的下一次触发时刻（Unix 秒，严格晚于当前时间）。
+    ///
+    /// 用 Win32 的本地时间转换而不是手写 UTC 偏移，跨月、跨年与夏令时切换都能正确落到
+    /// 下一次本地时刻；绝不凭空合成枚举不到的时间。
+    pub fn next_local_daily(hour: u8, minute: u8) -> anyhow::Result<i64> {
+        let now = unix_now()?;
+        // SAFETY: 无入参，返回按值传来；只读当前本地时间。
+        let local = unsafe { GetLocalTime() };
+        let today = SYSTEMTIME {
+            wYear: local.wYear,
+            wMonth: local.wMonth,
+            wDay: local.wDay,
+            wHour: u16::from(hour),
+            wMinute: u16::from(minute),
+            ..Default::default()
+        };
+        let today_unix = systemtime_to_unix(&today)?;
+        if today_unix > now {
+            return Ok(today_unix);
+        }
+        // 今天已过：把 UTC 的“现在 + 一天”换成本地日期，再拼明天的目标时刻。
+        let mut tomorrow_utc = SYSTEMTIME::default();
+        unsafe { FileTimeToSystemTime(&unix_to_filetime(now + 86_400), &mut tomorrow_utc)? };
+        let mut tomorrow_local = SYSTEMTIME::default();
+        unsafe {
+            SystemTimeToTzSpecificLocalTime(None, &tomorrow_utc, &mut tomorrow_local)?;
+        }
+        let tomorrow = SYSTEMTIME {
+            wYear: tomorrow_local.wYear,
+            wMonth: tomorrow_local.wMonth,
+            wDay: tomorrow_local.wDay,
+            wHour: u16::from(hour),
+            wMinute: u16::from(minute),
+            ..Default::default()
+        };
+        systemtime_to_unix(&tomorrow)
+    }
+
+    /// 当前生效的可唤醒定时器句柄（以 `usize` 保存，使静态变量满足 `Send + Sync`）；
+    /// 替换或置空时旧句柄随之关闭、定时器自动取消。
+    static WAKE_TIMER: OnceLock<Mutex<Option<usize>>> = OnceLock::new();
+
+    fn wake_timer_slot() -> &'static Mutex<Option<usize>> {
+        WAKE_TIMER.get_or_init(|| Mutex::new(None))
+    }
+
+    /// 设置一次性唤醒定时器，到点尝试把系统从睡眠（S3 / 现代待机）中唤醒。
+    ///
+    /// 需要主板、BIOS 与电源计划允许 RTC 唤醒；S4 休眠通常无法由该定时器唤醒。
+    ///
+    /// # Errors
+    /// 唤醒时刻不在未来、`CreateWaitableTimerW` / `SetWaitableTimer` 失败，或系统返回
+    /// `ERROR_NOT_SUPPORTED`（硬件/电源管理不支持唤醒）时返回错误。
+    pub fn set_wake_timer(unix_secs: i64) -> anyhow::Result<()> {
+        anyhow::ensure!(unix_secs > unix_now()?, "唤醒时刻必须晚于当前时间");
+        let due = unix_to_ticks(unix_secs);
+        unsafe {
+            let timer = CreateWaitableTimerW(None, true, None)?;
+            windows::Win32::Foundation::SetLastError(windows::Win32::Foundation::WIN32_ERROR(0));
+            let set = SetWaitableTimer(timer, &due, 0, None, None, true);
+            let error = windows::Win32::Foundation::GetLastError().0;
+            if set.is_err() || error == ERROR_NOT_SUPPORTED {
+                let _ = CloseHandle(timer);
+                anyhow::ensure!(error != ERROR_NOT_SUPPORTED, "当前系统或硬件不支持定时唤醒");
+                return Err(windows::core::Error::from_win32().into());
+            }
+            let mut slot = wake_timer_slot().lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(previous) = slot.replace(timer.0 as usize) {
+                let _ = CloseHandle(HANDLE(previous as *mut std::ffi::c_void));
+            }
+        }
+        Ok(())
+    }
+
+    /// 取消尚未触发的唤醒定时器；没有定时器时为空操作。
+    pub fn cancel_wake_timer() {
+        if let Ok(mut slot) = wake_timer_slot().lock() {
+            *slot = None;
+        }
+    }
 
     fn initiate_shutdown(force: bool, delay_secs: u64, reboot: bool) -> anyhow::Result<()> {
         let timeout = u32::try_from(delay_secs)
@@ -37,7 +159,7 @@ mod imp {
 
     /// Enable `SeShutdownPrivilege` on the current process token.
     fn enable_shutdown_privilege() -> anyhow::Result<()> {
-        use windows::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+        use windows::Win32::Foundation::LUID;
         use windows::Win32::Security::{
             AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
             SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
@@ -203,3 +325,16 @@ pub fn logoff() -> anyhow::Result<()> {
 pub fn lock() -> anyhow::Result<()> {
     Err(unsupported())
 }
+/// 非 Windows 平台的占位实现，始终返回不支持错误。
+#[cfg(not(target_os = "windows"))]
+pub fn next_local_daily(_hour: u8, _minute: u8) -> anyhow::Result<i64> {
+    Err(unsupported())
+}
+/// 非 Windows 平台的占位实现，始终返回不支持错误。
+#[cfg(not(target_os = "windows"))]
+pub fn set_wake_timer(_unix_secs: i64) -> anyhow::Result<()> {
+    Err(unsupported())
+}
+/// 非 Windows 平台的空操作实现。
+#[cfg(not(target_os = "windows"))]
+pub fn cancel_wake_timer() {}

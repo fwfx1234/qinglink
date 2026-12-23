@@ -3,10 +3,11 @@
 use serde::Deserialize;
 
 use super::{
-    IconPreviewQuery, ProcessIconQuery, ProcessListQuery, SetIconQuery, UpdateScannerAppQuery,
-    WindowSwitchDirection, default_bool_true, default_page, default_page_size,
-    default_process_filter, default_process_sort,
+    AddCustomDirQuery, AddScannedGamesQuery, AddScannerAppQuery, IconPreviewQuery,
+    ProcessIconQuery, ProcessListQuery, ProcessQuery, SetIconQuery, UpdateCustomDirQuery,
+    UpdateScannerAppQuery, WindowSwitchDirection, default_page, default_page_size,
 };
+use qinglink_protocol::PowerSchedule;
 
 /// 客户端通过 WebSocket 发送的请求，按 `type` 字段的蛇形命名区分具体指令。
 #[derive(Debug, Clone, Deserialize)]
@@ -72,6 +73,13 @@ pub enum WsClientRequest {
     SetKeepAwake {
         /// 是否开启；开启时同时阻止系统自动休眠与显示器熄屏。
         enabled: bool,
+    },
+    /// 读取定时休眠与定时唤醒计划及下次触发时刻。
+    GetPowerSchedule,
+    /// 覆盖定时休眠与定时唤醒计划；手机端与桌面端读写同一份。
+    SetPowerSchedule {
+        /// 完整计划，由服务端校验、持久化并刷新唤醒定时器。
+        schedule: PowerSchedule,
     },
     /// 查询锁屏状态以及是否具备自动解锁条件。
     GetUnlockStatus,
@@ -166,23 +174,7 @@ pub enum WsClientRequest {
 
     // === Processes ===
     /// 分页查询进程列表。
-    GetProcesses {
-        /// 按进程名过滤的关键字，缺省表示不过滤。
-        #[serde(default)]
-        search: Option<String>,
-        /// 页码，从 0 开始，默认 0。
-        #[serde(default = "default_page")]
-        page: usize,
-        /// 每页条数，默认 50，服务端最多返回 50 条。
-        #[serde(default = "default_page_size")]
-        page_size: usize,
-        /// 过滤范围，默认 `user` 表示仅返回用户进程。
-        #[serde(default = "default_process_filter")]
-        filter: String,
-        /// 排序方式，默认 `active` 表示按活跃度排序。
-        #[serde(default = "default_process_sort")]
-        sort: String,
-    },
+    GetProcesses(ProcessQuery),
     /// 获取当前前台窗口所属的进程信息。
     GetForeground,
     /// 结束指定进程。
@@ -296,18 +288,7 @@ pub enum WsClientRequest {
         kind: String,
     },
     /// 把用户在扫描候选中确认的条目加入目录。
-    AddScannedGames {
-        /// 本次扫描的根目录，用于校验候选文件确实位于其中。
-        path: String,
-        /// 用户勾选的可执行文件路径列表。
-        exe_paths: Vec<String>,
-        /// Optional display names parallel to `exe_paths` (mobile clients).
-        #[serde(default)]
-        names: Vec<String>,
-        /// 条目类别，`game` 为默认值，`app` 表示按实用工具归入应用。
-        #[serde(default)]
-        kind: String,
-    },
+    AddScannedGames(AddScannedGamesQuery),
 
     // === Steam ===
     /// 获取已安装的 Steam 游戏及库信息。
@@ -329,40 +310,9 @@ pub enum WsClientRequest {
     /// 获取自定义扫描目录列表。
     GetCustomDirs,
     /// 新增一个自定义扫描目录。
-    AddCustomDir {
-        /// 目录的绝对路径。
-        path: String,
-        /// 显示名称，缺省时使用目录名。
-        name: Option<String>,
-        /// 是否启用该目录的扫描，默认为启用。
-        #[serde(default = "default_bool_true")]
-        enabled: bool,
-        /// 最大递归深度，0 表示不限制。
-        #[serde(default)]
-        max_depth: u32,
-        /// 限定扫描的文件扩展名，缺省表示使用默认集合。
-        extensions: Option<Vec<String>>,
-        /// 是否递归扫描子目录，默认为递归。
-        #[serde(default = "default_bool_true")]
-        recursive: bool,
-    },
+    AddCustomDir(AddCustomDirQuery),
     /// 更新自定义扫描目录，未提供的字段保持原值。
-    UpdateCustomDir {
-        /// 目标目录 ID。
-        id: String,
-        /// 新的目录路径，`None` 表示不修改。
-        path: Option<String>,
-        /// 新的显示名称，`None` 表示不修改。
-        name: Option<String>,
-        /// 新的启用状态，`None` 表示不修改。
-        enabled: Option<bool>,
-        /// 新的最大递归深度，`None` 表示不修改。
-        max_depth: Option<u32>,
-        /// 新的扩展名过滤集合，`None` 表示不修改。
-        extensions: Option<Vec<String>>,
-        /// 新的递归开关，`None` 表示不修改。
-        recursive: Option<bool>,
-    },
+    UpdateCustomDir(UpdateCustomDirQuery),
     /// 删除指定的自定义扫描目录。
     DeleteCustomDir {
         /// 目标目录 ID。
@@ -482,22 +432,7 @@ pub enum WsClientRequest {
     CloseForeground,
     // === Scanner App Management ===
     /// 手动把一个应用加入启动器目录。
-    AddScannerApp {
-        /// 应用显示名称。
-        name: String,
-        /// 可执行文件路径。
-        exe_path: String,
-        /// 应用分类，例如 `Application` 或 `Game`。
-        category: String,
-        /// 客户端显式提供的 Base64 图标，缺省时由服务端解析。
-        icon_base64: Option<String>,
-        /// 条目来源，缺省时记为 `User`。
-        #[serde(default)]
-        source: Option<String>,
-        /// 启动参数列表，默认为空。
-        #[serde(default)]
-        args: Vec<String>,
-    },
+    AddScannerApp(AddScannerAppQuery),
     /// 更新用户添加的应用条目。
     UpdateScannerApp(UpdateScannerAppQuery),
     /// 从目录中删除一个应用条目。

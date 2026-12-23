@@ -57,6 +57,10 @@ windows_only_bail!(logoff, anyhow::Result<()>);
 windows_only_bail!(lock, anyhow::Result<()>);
 windows_only_bail!(set_keep_awake, anyhow::Result<()>, _enabled: bool);
 windows_only_bail!(auto_unlock, anyhow::Result<()>, _pin: Option<&str>);
+windows_only_bail!(next_local_daily, anyhow::Result<i64>, _hour: u8, _minute: u8);
+windows_only_bail!(set_wake_timer, anyhow::Result<()>, _unix_secs: i64);
+/// 非 Windows 平台没有唤醒定时器可取消。
+pub fn cancel_wake_timer() {}
 
 // === Application & window queries ===
 

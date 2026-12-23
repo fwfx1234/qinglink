@@ -71,9 +71,19 @@ jobs:
       - name: 校验 nsh 面板源码与内嵌产物一致
         shell: pwsh
         run: |
+          # pwsh 默认不会因原生命令返回非零而中止，必须逐条检查 $LASTEXITCODE，
+          # 否则 nsh check / nsh build 失败会被后续命令的退出码掩盖。
           nsh check apps/desktop/nsh-panel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           nsh build apps/desktop/nsh-panel -o apps/desktop/nsh-panel/dist
-          git diff --exit-code -- apps/desktop/nsh-panel/dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Windows runner 的 core.autocrlf 会把 checkout 的文件转成 CRLF，而
+          # nsh build 写出 LF；只比较内容差异，避免行尾造成的假失败。
+          git -c core.autocrlf=false diff --ignore-cr-at-eol --exit-code -- apps/desktop/nsh-panel/dist
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host '内嵌产物与当前源码构建结果不一致：请在本机执行 nsh build apps/desktop/nsh-panel -o apps/desktop/nsh-panel/dist 并提交 dist 目录。'
+            exit $LASTEXITCODE
+          }
 
       - name: 构建安全输入服务
         shell: pwsh

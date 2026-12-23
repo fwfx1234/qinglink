@@ -57,6 +57,7 @@ fn legacy_capabilities() -> Capabilities {
         app_launch: true,
         app_icon_manage: true,
         keep_awake: true,
+        power_schedule: true,
     }
 }
 

@@ -33,7 +33,7 @@ const SECTION_SUBTITLE = {
 	devices: "已配对设备与等待确认的配对请求",
 	logs: "查询本机内存日志并清理",
 	update: "从 GitHub 检查新版本、后台下载并手动安装",
-	settings: "开机自启、手柄窗口、保持唤醒与调试日志",
+	settings: "开机自启、手柄窗口、保持唤醒、定时休眠与唤醒、调试日志",
 	diagnostics: "链路、服务安装与目录健康检查"
 };
 const section = signal("overview");
@@ -56,6 +56,54 @@ const addName = signal("");
 const appIcons = signal({});
 const iconCandidates = signal([]);
 const selectedDeviceId = signal("");
+const powerScheduleDraft = signal({
+	sleepEnabled: false,
+	sleepMode: "countdown",
+	sleepMinutes: "30",
+	sleepAt: "23:30",
+	sleepHibernate: false,
+	wakeEnabled: false,
+	wakeAt: "07:00"
+});
+function patchPowerScheduleDraft(patch) {
+	powerScheduleDraft.update((previous) => ({
+		...previous,
+		...patch
+	}));
+}
+/** 用服务快照里的权威计划回填草稿；没有计划时保留本地默认值。 */
+function syncPowerScheduleDraft(status) {
+	const schedule = status?.schedule;
+	if (!schedule) return;
+	const sleep = schedule.sleep ?? {};
+	const wake = schedule.wake ?? {};
+	powerScheduleDraft.update(() => ({
+		sleepEnabled: Boolean(sleep.enabled),
+		sleepMode: sleep.mode === "daily" ? "daily" : "countdown",
+		sleepMinutes: String(sleep.countdown_minutes ?? 30),
+		sleepAt: sleep.daily_at ?? "23:30",
+		sleepHibernate: Boolean(sleep.hibernate),
+		wakeEnabled: Boolean(wake.enabled),
+		wakeAt: wake.daily_at ?? "07:00"
+	}));
+}
+/** 提交完整定时计划，由 service 统一校验、持久化并调度。 */
+async function savePowerSchedule() {
+	const draft = powerScheduleDraft();
+	await action("set_power_schedule", { schedule: {
+		sleep: {
+			enabled: draft.sleepEnabled,
+			mode: draft.sleepMode,
+			countdown_minutes: Number(draft.sleepMinutes) || 0,
+			daily_at: draft.sleepAt.trim() || null,
+			hibernate: draft.sleepHibernate
+		},
+		wake: {
+			enabled: draft.wakeEnabled,
+			daily_at: draft.wakeAt.trim() || null
+		}
+	} });
+}
 let initialized$1 = false;
 let pending$1 = 0;
 /** 后台 host.call 的通用超时：后端异常未应答时也要解除“处理中”并给出提示。 */
@@ -114,7 +162,10 @@ async function reload() {
 	const current = section();
 	if (current === "overview" || current === "settings" || current === "diagnostics") {
 		const value = await invoke$1("admin_snapshot");
-		if (value) snapshot.update(() => value);
+		if (value) {
+			snapshot.update(() => value);
+			syncPowerScheduleDraft(value?.remote?.power_schedule);
+		}
 		return;
 	}
 	if (current === "apps") {
@@ -1362,6 +1413,278 @@ function appsPage() {
 }
 
 //#endregion
+//#region src/admin_power_schedule.tsx
+function formatUnix(seconds) {
+	if (typeof seconds !== "number" || seconds <= 0) return "未设置";
+	return (/* @__PURE__ */ new Date(seconds * 1e3)).toLocaleString("zh-CN", {
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hour12: false
+	});
+}
+function modeButton(label, active, onPress) {
+	return component(Button, {
+		label,
+		kind: active ? "primary" : "ghost",
+		onPress
+	});
+}
+/** 普通函数而非 JSX 组件标签：signal 读取需落在 AdminApp 的渲染作用域内。 */
+function powerScheduleCard() {
+	const draft = powerScheduleDraft();
+	const status = snapshot()?.remote?.power_schedule;
+	const submitting = busy$1();
+	const disabled = !snapshot();
+	return (() => {
+		const __nsh_hv0 = element("view");
+		insert(__nsh_hv0, [
+			component(ErrorBanner, {
+				get text() {
+					return error();
+				},
+				onRetry: () => {
+					refresh();
+				}
+			}),
+			component(Card, {
+				title: "定时休眠",
+				subtitle: "倒计时只执行一次；每日模式按本地时间重复。由服务进程调度，桌面端退出后仍生效",
+				get children() {
+					return [component(ToggleRow, {
+						label: "启用定时休眠",
+						detail: "到点后自动让系统进入睡眠；若开启定时唤醒，请在服务支持时搭配普通睡眠使用",
+						get enabled() {
+							return draft.sleepEnabled;
+						},
+						onPress: () => {
+							patchPowerScheduleDraft({ sleepEnabled: !draft.sleepEnabled });
+						}
+					}), () => draft.sleepEnabled ? (() => {
+						const __nsh_hv1 = element("view");
+						const __nsh_hv2 = element("text");
+						bindProp(__nsh_hv2, "style", () => ({
+							color: ADMIN_C.muted,
+							fontSize: 12,
+							marginBottom: 8
+						}));
+						const __nsh_hv3 = text("触发方式");
+						append(__nsh_hv2, __nsh_hv3);
+						const __nsh_hv12 = element("view");
+						prop(__nsh_hv12, "style", { marginTop: 12 });
+						insert(__nsh_hv12, component(ToggleRow, {
+							label: "休眠（写入磁盘）",
+							detail: "比普通睡眠更省电，但定时唤醒通常无法从休眠恢复；与定时唤醒互斥",
+							get enabled() {
+								return draft.sleepHibernate;
+							},
+							onPress: () => {
+								patchPowerScheduleDraft({ sleepHibernate: !draft.sleepHibernate });
+							}
+						}));
+						append(__nsh_hv1, __nsh_hv2);
+						append(__nsh_hv1, __nsh_hv12);
+						insert(__nsh_hv1, [component(RowActions, {
+							style: { marginBottom: 12 },
+							get children() {
+								return [() => modeButton("倒计时（一次性）", draft.sleepMode === "countdown", () => {
+									patchPowerScheduleDraft({ sleepMode: "countdown" });
+								}), () => modeButton("每天固定时刻", draft.sleepMode === "daily", () => {
+									patchPowerScheduleDraft({ sleepMode: "daily" });
+								})];
+							}
+						}), () => draft.sleepMode === "countdown" ? (() => {
+							const __nsh_hv4 = element("view");
+							const __nsh_hv5 = element("text");
+							bindProp(__nsh_hv5, "style", () => ({
+								color: ADMIN_C.muted,
+								fontSize: 12,
+								marginBottom: 8
+							}));
+							const __nsh_hv6 = text("多少分钟后休眠（1 ~ 1440）");
+							append(__nsh_hv5, __nsh_hv6);
+							const __nsh_hv7 = element("input");
+							bindProp(__nsh_hv7, "value", () => draft.sleepMinutes);
+							prop(__nsh_hv7, "placeholder", "自定义分钟数");
+							prop(__nsh_hv7, "onChange", (event) => {
+								patchPowerScheduleDraft({ sleepMinutes: event.value });
+							});
+							prop(__nsh_hv7, "style", {
+								...inputStyle,
+								width: 180
+							});
+							append(__nsh_hv4, __nsh_hv5);
+							append(__nsh_hv4, __nsh_hv7);
+							insert(__nsh_hv4, component(RowActions, {
+								style: { marginBottom: 9 },
+								get children() {
+									return [
+										15,
+										30,
+										60,
+										120
+									].map((minutes) => component(Button, {
+										label: `${minutes} 分钟`,
+										get kind() {
+											return draft.sleepMinutes === String(minutes) ? "primary" : "ghost";
+										},
+										onPress: () => {
+											patchPowerScheduleDraft({ sleepMinutes: String(minutes) });
+										}
+									}));
+								}
+							}), __nsh_hv7);
+							return __nsh_hv4;
+						})() : (() => {
+							const __nsh_hv8 = element("view");
+							const __nsh_hv9 = element("text");
+							bindProp(__nsh_hv9, "style", () => ({
+								color: ADMIN_C.muted,
+								fontSize: 12,
+								marginBottom: 8
+							}));
+							const __nsh_hv10 = text("每日休眠时刻（本地时间 HH:MM）");
+							append(__nsh_hv9, __nsh_hv10);
+							const __nsh_hv11 = element("input");
+							bindProp(__nsh_hv11, "value", () => draft.sleepAt);
+							prop(__nsh_hv11, "placeholder", "23:30");
+							prop(__nsh_hv11, "onChange", (event) => {
+								patchPowerScheduleDraft({ sleepAt: event.value });
+							});
+							prop(__nsh_hv11, "style", {
+								...inputStyle,
+								width: 180
+							});
+							append(__nsh_hv8, __nsh_hv9);
+							append(__nsh_hv8, __nsh_hv11);
+							return __nsh_hv8;
+						})()], __nsh_hv12);
+						return __nsh_hv1;
+					})() : null];
+				}
+			}),
+			component(Card, {
+				title: "定时唤醒",
+				subtitle: "每日固定时刻由 Windows 唤醒定时器触发，需主板与电源计划允许 RTC 唤醒",
+				get children() {
+					return [component(ToggleRow, {
+						label: "启用定时唤醒",
+						detail: "到点自动从普通睡眠恢复；休眠（S4）与部分硬件不支持该能力",
+						get enabled() {
+							return draft.wakeEnabled;
+						},
+						onPress: () => {
+							patchPowerScheduleDraft({ wakeEnabled: !draft.wakeEnabled });
+						}
+					}), () => draft.wakeEnabled ? (() => {
+						const __nsh_hv13 = element("view");
+						const __nsh_hv14 = element("text");
+						bindProp(__nsh_hv14, "style", () => ({
+							color: ADMIN_C.muted,
+							fontSize: 12,
+							marginBottom: 8
+						}));
+						const __nsh_hv15 = text("每日唤醒时刻（本地时间 HH:MM）");
+						append(__nsh_hv14, __nsh_hv15);
+						const __nsh_hv16 = element("input");
+						bindProp(__nsh_hv16, "value", () => draft.wakeAt);
+						prop(__nsh_hv16, "placeholder", "07:00");
+						prop(__nsh_hv16, "onChange", (event) => {
+							patchPowerScheduleDraft({ wakeAt: event.value });
+						});
+						prop(__nsh_hv16, "style", {
+							...inputStyle,
+							width: 180
+						});
+						append(__nsh_hv13, __nsh_hv14);
+						append(__nsh_hv13, __nsh_hv16);
+						return __nsh_hv13;
+					})() : null];
+				}
+			}),
+			component(Card, {
+				title: "当前生效计划",
+				subtitle: "与手机端控制中心共享同一份配置",
+				get children() {
+					return [
+						component(DataRow, {
+							label: "定时休眠",
+							get value() {
+								return status?.schedule?.sleep?.enabled ? status.schedule.sleep.mode === "countdown" ? `倒计时 ${status.schedule.sleep.countdown_minutes} 分钟` : `每天 ${status.schedule.sleep.daily_at ?? "—"}` : "未启用";
+							}
+						}),
+						component(DataRow, {
+							label: "定时唤醒",
+							get value() {
+								return status?.schedule?.wake?.enabled ? `每天 ${status.schedule.wake.daily_at ?? "—"}` : "未启用";
+							}
+						}),
+						component(DataRow, {
+							label: "下次休眠",
+							get value() {
+								return formatUnix(status?.next_sleep_at);
+							}
+						}),
+						component(DataRow, {
+							label: "下次唤醒",
+							get value() {
+								return formatUnix(status?.next_wake_at);
+							}
+						}),
+						component(RowActions, {
+							style: { marginTop: 12 },
+							get children() {
+								return [
+									component(Button, {
+										label: submitting ? "保存中…" : "保存定时计划",
+										kind: "primary",
+										disabled: disabled || submitting,
+										onPress: () => {
+											savePowerSchedule();
+										}
+									}),
+									component(Button, {
+										label: "清除全部定时",
+										kind: "danger",
+										disabled: disabled || submitting,
+										onPress: () => {
+											patchPowerScheduleDraft({
+												sleepEnabled: false,
+												wakeEnabled: false
+											});
+											savePowerSchedule();
+										}
+									}),
+									component(Button, {
+										label: "重新读取",
+										onPress: () => {
+											refresh();
+										}
+									})
+								];
+							}
+						}),
+						(() => {
+							const __nsh_hv17 = element("text");
+							bindProp(__nsh_hv17, "style", () => ({
+								color: ADMIN_C.faint,
+								fontSize: 11,
+								marginTop: 12
+							}));
+							const __nsh_hv18 = text("提示：若定时唤醒保存失败，通常是主板 BIOS 或 Windows 电源设置未允许此程序唤醒计算机， 可在「设备管理器 → 网卡属性 → 电源管理」及 BIOS 中开启 RTC 唤醒后重试。");
+							append(__nsh_hv17, __nsh_hv18);
+							return __nsh_hv17;
+						})()
+					];
+				}
+			})
+		]);
+		return __nsh_hv0;
+	})();
+}
+
+//#endregion
 //#region src/admin_update.tsx
 function SectionLabel$1(props) {
 	return (() => {
@@ -2525,6 +2848,7 @@ function settings() {
 					];
 				}
 			}),
+			() => powerScheduleCard(),
 			component(Card, {
 				title: "维护",
 				subtitle: "关闭 / 重启服务会触发管理员权限提示（UAC）",
@@ -3225,6 +3549,10 @@ const serviceStatus = signal(null);
 const volume = signal(null);
 const audioOutputs = signal([]);
 const displays = signal([]);
+/** 手柄专用的精简分辨率候选；只在打开选择视图时拉取。 */
+const displayOptions = signal([]);
+const displayPickerOpen = signal(false);
+const displayPickerCursor = signal(0);
 const tab = signal("games");
 const cursor = signal(0);
 const message = signal("");
@@ -3248,6 +3576,7 @@ const windowRows = [];
 const processRows = [];
 const powerRows = [];
 let lastNavAt = 0;
+let lastTabSwitchAt = 0;
 let lastConfirmAt = 0;
 /** 用户进程过滤：与移动端「用户 / 全部」筛选一致。 */
 function activeProcesses() {
@@ -3271,7 +3600,7 @@ function powerItems() {
 	const currentOutput = outputs.find((item) => item.is_default) ?? outputs[0];
 	const outputText = outputs.length === 0 ? "未检测到输出通道" : `${currentOutput?.name ?? "未知设备"}${outputs.length > 1 ? ` · 共 ${outputs.length} 个通道` : ""}`;
 	const display = primaryDisplay();
-	const displayText = display ? `${display.current_mode.width}×${display.current_mode.height} @ ${formatHz(display.current_mode.refresh_millihz)}${display.modes.length > 1 ? ` · 共 ${display.modes.length} 个模式` : ""}` : "未检测到显示器";
+	const displayText = display ? `当前 ${display.current_mode.width}×${display.current_mode.height} @ ${formatHz(display.current_mode.refresh_millihz)} · 确认后进入选择` : "未检测到显示器";
 	const status = serviceStatus();
 	const serviceText = status ? status.available ? "安全输入服务可用" : status.detail : "正在读取服务状态…";
 	return [
@@ -3279,37 +3608,44 @@ function powerItems() {
 			group: "电源",
 			title: "让电脑睡眠",
 			detail: "确认后系统会立即挂起",
+			action: "sleep",
 			danger: true
 		},
 		{
 			group: "音量与输出",
 			title: "音量减小",
-			detail: volumeText
+			detail: volumeText,
+			action: "volume_down"
 		},
 		{
 			group: "音量与输出",
 			title: "音量增大",
-			detail: volumeText
+			detail: volumeText,
+			action: "volume_up"
 		},
 		{
 			group: "音量与输出",
 			title: "静音 / 取消静音",
-			detail: current?.muted ? "当前已静音，确认恢复" : volumeText
+			detail: current?.muted ? "当前已静音，确认恢复" : volumeText,
+			action: "volume_mute"
 		},
 		{
 			group: "音量与输出",
 			title: "切换输出通道",
-			detail: outputText
+			detail: outputText,
+			action: "cycle_audio_output"
 		},
 		{
 			group: "显示",
-			title: "切换分辨率",
-			detail: displayText
+			title: "选择分辨率与刷新率",
+			detail: displayText,
+			action: "pick_display_mode"
 		},
 		{
 			group: "服务",
 			title: "修复服务 / 重新授权",
-			detail: serviceText
+			detail: serviceText,
+			action: "repair_service"
 		}
 	];
 }
@@ -3378,6 +3714,7 @@ async function invoke(name, data, timeoutMs = 9e3) {
 /** 切换到指定页签；进入窗口/进程/管理页时顺手拉最新数据。 */
 function switchTab(next) {
 	if (tab() === next) return;
+	if (displayPickerOpen()) closeDisplayPicker();
 	tab.update(() => next);
 	cursor.set(0);
 	message.update(() => "");
@@ -3389,8 +3726,31 @@ function switchTab(next) {
 		invoke("get_displays");
 	}
 }
+/** 打开精简分辨率选择视图；候选由服务端按分辨率档位收敛，通常不超过 8 条。 */
+async function openDisplayPicker() {
+	const result = await invoke("get_display_options");
+	if (!result) return;
+	const response = result;
+	const options = Array.isArray(response.options) ? response.options : [];
+	if (options.length === 0) {
+		message.update(() => "没有可用的分辨率候选");
+		return;
+	}
+	displayOptions.update(() => options);
+	displayPickerCursor.set(Math.max(0, options.findIndex((item) => item.current)));
+	displayPickerOpen.set(true);
+	message.update(() => "");
+}
+function closeDisplayPicker() {
+	displayPickerOpen.set(false);
+}
 /** 手柄 A / 键盘 Enter / 鼠标点击：对当前光标条目执行动作。 */
 async function confirmCurrent() {
+	if (displayPickerOpen()) {
+		if (!displayOptions()[displayPickerCursor()]) return;
+		if (await invoke("apply_display_mode", { index: displayPickerCursor() }) !== void 0) closeDisplayPicker();
+		return;
+	}
 	const current = tab();
 	if (current === "games") {
 		const game = games()[cursor()];
@@ -3408,16 +3768,32 @@ async function confirmCurrent() {
 		message.update(() => "按 X / Delete 结束选中的进程");
 		return;
 	}
-	const index = cursor();
-	if (index === 0) await invoke("sleep");
-	else if (index === 1) await invoke("volume_down");
-	else if (index === 2) await invoke("volume_up");
-	else if (index === 3) await invoke("volume_mute");
-	else if (index === 4) await invoke("cycle_audio_output");
-	else if (index === 5) await invoke("cycle_display_mode");
-	else {
-		const result = await invoke("repair_service", null, 32e4);
-		if (typeof result === "string") message.update(() => result);
+	const item = powerItems()[cursor()];
+	if (!item) return;
+	switch (item.action) {
+		case "sleep":
+			await invoke("sleep");
+			break;
+		case "volume_down":
+			await invoke("volume_down");
+			break;
+		case "volume_up":
+			await invoke("volume_up");
+			break;
+		case "volume_mute":
+			await invoke("volume_mute");
+			break;
+		case "cycle_audio_output":
+			await invoke("cycle_audio_output");
+			break;
+		case "pick_display_mode":
+			await openDisplayPicker();
+			break;
+		case "repair_service": {
+			const result = await invoke("repair_service", null, 32e4);
+			if (typeof result === "string") message.update(() => result);
+			break;
+		}
 	}
 }
 /** host 事件只注册一次；由 QuickPanel 首次渲染时调用，管理窗口不会注册这些事件。 */
@@ -3462,6 +3838,14 @@ function initQuick() {
 		const list = data;
 		if (Array.isArray(list)) displays.update(() => list);
 	});
+	host.on("display_options", (data) => {
+		const response = data;
+		if (response && Array.isArray(response.options)) {
+			displayOptions.update(() => response.options);
+			const count = response.options.length;
+			if (count > 0 && displayPickerCursor() >= count) displayPickerCursor.set(0);
+		}
+	});
 	host.on("message", (data) => {
 		if (typeof data === "string") message.update(() => data);
 	});
@@ -3472,6 +3856,10 @@ function initQuick() {
 		killCurrent();
 	});
 	host.on("back", () => {
+		if (displayPickerOpen()) {
+			closeDisplayPicker();
+			return;
+		}
 		if (tab() === "windows") {
 			const window = windows()[cursor()];
 			if (window) {
@@ -3491,16 +3879,27 @@ function initQuick() {
 	host.on("nav", (data) => {
 		const nav = data;
 		if (!nav) return;
+		if (displayPickerOpen()) {
+			if (nav.dy === 0) return;
+			const now = Date.now();
+			if (now - lastNavAt < 20) return;
+			lastNavAt = now;
+			const count = displayOptions().length;
+			if (count > 0) displayPickerCursor.set((displayPickerCursor() + (nav.dy > 0 ? 1 : -1) + count) % count);
+			return;
+		}
 		const now = Date.now();
-		if (now - lastNavAt < 20) return;
-		lastNavAt = now;
 		if (nav.dx !== 0) {
+			if (now - lastTabSwitchAt < 120) return;
+			lastTabSwitchAt = now;
 			const index = TABS.indexOf(tab());
 			const next = TABS[(index + (nav.dx > 0 ? 1 : -1) + TABS.length) % TABS.length];
 			switchTab(next);
 			return;
 		}
 		if (nav.dy !== 0) {
+			if (now - lastNavAt < 20) return;
+			lastNavAt = now;
 			const count = itemCount();
 			if (count === 0) return;
 			cursor.set((cursor() + (nav.dy > 0 ? 1 : -1) + count) % count);
@@ -3759,56 +4158,114 @@ function powerTab() {
 		return __nsh_hv7;
 	})();
 }
+/** 分辨率选择视图：只列服务端收敛后的常用档位，手柄上下选、A 确认、B 返回。 */
+function displayPicker() {
+	const options = displayOptions();
+	const selected = displayPickerCursor();
+	return (() => {
+		const __nsh_hv9 = element("view");
+		prop(__nsh_hv9, "style", {
+			flex: 1,
+			minHeight: 0
+		});
+		insert(__nsh_hv9, [component(SectionTitle, {
+			title: "分辨率与刷新率",
+			get count() {
+				return options.length;
+			}
+		}), () => options.length === 0 ? (() => {
+			const __nsh_hv10 = element("view");
+			prop(__nsh_hv10, "style", {
+				paddingVertical: 36,
+				alignItems: "center"
+			});
+			insert(__nsh_hv10, [component(ActionRow, {
+				selected: false,
+				title: "没有可用模式",
+				detail: "按 B 返回，或点这里重新读取",
+				onPress: () => {
+					openDisplayPicker();
+				}
+			}), component(ActionRow, {
+				selected: false,
+				title: "返回管理页",
+				detail: "放弃选择分辨率",
+				onPress: () => {
+					closeDisplayPicker();
+				}
+			})]);
+			return __nsh_hv10;
+		})() : component(ScrollList, { get children() {
+			return options.map((option, index) => component(ActionRow, {
+				selected: selected === index,
+				tone: "accent",
+				get title() {
+					return `${option.width}×${option.height} @ ${formatHz(option.refresh_millihz)}`;
+				},
+				get detail() {
+					return option.current ? "当前生效 · 确认保持" : "确认切换到此模式";
+				},
+				onPress: () => {
+					markMouse();
+					displayPickerCursor.set(index);
+					confirmCurrent();
+				}
+			}));
+		} })]);
+		return __nsh_hv9;
+	})();
+}
 /** Scroll 单独封装，保证 flex 高度不被内容撑破。 */
 function ScrollList(props) {
 	return (() => {
-		const __nsh_hv9 = element("scroll");
-		prop(__nsh_hv9, "style", { flex: 1 });
-		insert(__nsh_hv9, () => props.children);
-		return __nsh_hv9;
+		const __nsh_hv11 = element("scroll");
+		prop(__nsh_hv11, "style", { flex: 1 });
+		insert(__nsh_hv11, () => props.children);
+		return __nsh_hv11;
 	})();
 }
 function QuickPanel() {
 	initQuick();
 	return (() => {
-		const __nsh_hv10 = element("view");
-		prop(__nsh_hv10, "testID", "root");
-		bindProp(__nsh_hv10, "style", () => ({
+		const __nsh_hv12 = element("view");
+		prop(__nsh_hv12, "testID", "root");
+		bindProp(__nsh_hv12, "style", () => ({
 			flex: 1,
 			backgroundColor: C.bg
 		}));
-		const __nsh_hv11 = element("view");
-		prop(__nsh_hv11, "style", {
+		const __nsh_hv13 = element("view");
+		prop(__nsh_hv13, "style", {
 			flex: 1,
 			paddingTop: 28,
 			paddingBottom: 10,
 			paddingLeft: 24,
 			paddingRight: 24
 		});
-		const __nsh_hv12 = element("view");
-		bindProp(__nsh_hv12, "style", () => ({
+		const __nsh_hv14 = element("view");
+		bindProp(__nsh_hv14, "style", () => ({
 			height: 1,
 			backgroundColor: C.border,
 			marginTop: 22
 		}));
-		const __nsh_hv13 = element("view");
-		prop(__nsh_hv13, "style", {
+		const __nsh_hv15 = element("view");
+		prop(__nsh_hv15, "style", {
 			flex: 1,
 			minHeight: 0
 		});
-		insert(__nsh_hv13, [
-			() => tab() === "games" ? gamesTab() : null,
-			() => tab() === "windows" ? windowsTab() : null,
-			() => tab() === "processes" ? processesTab() : null,
-			() => tab() === "power" ? powerTab() : null
+		insert(__nsh_hv15, [
+			() => displayPickerOpen() ? displayPicker() : null,
+			() => !displayPickerOpen() && tab() === "games" ? gamesTab() : null,
+			() => !displayPickerOpen() && tab() === "windows" ? windowsTab() : null,
+			() => !displayPickerOpen() && tab() === "processes" ? processesTab() : null,
+			() => !displayPickerOpen() && tab() === "power" ? powerTab() : null
 		]);
-		append(__nsh_hv11, __nsh_hv12);
-		append(__nsh_hv11, __nsh_hv13);
-		insert(__nsh_hv11, component(Header, { onClose: () => {
+		append(__nsh_hv13, __nsh_hv14);
+		append(__nsh_hv13, __nsh_hv15);
+		insert(__nsh_hv13, component(Header, { onClose: () => {
 			markMouse();
 			invoke("close_panel");
-		} }), __nsh_hv12);
-		insert(__nsh_hv11, component(TabBar, {
+		} }), __nsh_hv14);
+		insert(__nsh_hv13, component(TabBar, {
 			get active() {
 				return tab();
 			},
@@ -3816,8 +4273,8 @@ function QuickPanel() {
 				markMouse();
 				switchTab(next);
 			}
-		}), __nsh_hv13);
-		insert(__nsh_hv11, component(Footer, {
+		}), __nsh_hv15);
+		insert(__nsh_hv13, component(Footer, {
 			get message() {
 				return message();
 			},
@@ -3828,8 +4285,8 @@ function QuickPanel() {
 				return inputMode();
 			}
 		}));
-		append(__nsh_hv10, __nsh_hv11);
-		return __nsh_hv10;
+		append(__nsh_hv12, __nsh_hv13);
+		return __nsh_hv12;
 	})();
 }
 

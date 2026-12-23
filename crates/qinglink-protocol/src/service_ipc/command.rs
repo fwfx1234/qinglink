@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::PowerSchedule;
+
 /// Desktop management commands share the versioned local transport.
 ///
 /// Every command here is answered with a JSON `payload`. Commands added after
@@ -31,6 +33,13 @@ pub enum DesktopCommand {
     SetKeepAwake {
         /// 是否开启。
         enabled: bool,
+    },
+    /// 读取定时休眠与定时唤醒计划及其下次触发时刻。
+    GetPowerSchedule,
+    /// 覆盖定时休眠与定时唤醒计划；服务进程负责持久化与调度。
+    SetPowerSchedule {
+        /// 完整计划。
+        schedule: PowerSchedule,
     },
     /// 取消一次待确认的配对。
     CancelPairing {

@@ -6,8 +6,13 @@ import { ActionRow, Footer, Header, Row, SectionTitle, TabBar } from "./ui";
 import {
   activeProcesses,
   busy,
+  closeDisplayPicker,
   confirmCurrent,
   cursor,
+  displayOptions,
+  displayPickerCursor,
+  displayPickerOpen,
+  formatHz,
   gameRows,
   games,
   invoke,
@@ -17,6 +22,7 @@ import {
   killCurrent,
   markMouse,
   message,
+  openDisplayPicker,
   powerItems,
   powerRows,
   processGroups,
@@ -180,6 +186,49 @@ function powerTab() {
   );
 }
 
+/** 分辨率选择视图：只列服务端收敛后的常用档位，手柄上下选、A 确认、B 返回。 */
+function displayPicker() {
+  const options = displayOptions();
+  const selected = displayPickerCursor();
+  return (
+    <View style={{ flex: 1, minHeight: 0 }}>
+      <SectionTitle title="分辨率与刷新率" count={options.length} />
+      {options.length === 0 ? (
+        <View style={{ paddingVertical: 36, alignItems: "center" }}>
+          <ActionRow
+            selected={false}
+            title="没有可用模式"
+            detail="按 B 返回，或点这里重新读取"
+            onPress={() => { void openDisplayPicker(); }}
+          />
+          <ActionRow
+            selected={false}
+            title="返回管理页"
+            detail="放弃选择分辨率"
+            onPress={() => { closeDisplayPicker(); }}
+          />
+        </View>
+      ) : (
+        <ScrollList>
+          {options.map((option, index) => (
+            <ActionRow
+              selected={selected === index}
+              tone="accent"
+              title={`${option.width}×${option.height} @ ${formatHz(option.refresh_millihz)}`}
+              detail={option.current ? "当前生效 · 确认保持" : "确认切换到此模式"}
+              onPress={() => {
+                markMouse();
+                displayPickerCursor.set(index);
+                void confirmCurrent();
+              }}
+            />
+          ))}
+        </ScrollList>
+      )}
+    </View>
+  );
+}
+
 /** Scroll 单独封装，保证 flex 高度不被内容撑破。 */
 function ScrollList(props: { children: any }) {
   return <Scroll style={{ flex: 1 }}>{props.children}</Scroll>;
@@ -199,10 +248,11 @@ export function QuickPanel() {
         <View style={{ height: 1, backgroundColor: C.border, marginTop: 22 }} />
         <TabBar active={tab()} onSelect={(next) => { markMouse(); switchTab(next); }} />
         <View style={{ flex: 1, minHeight: 0 }}>
-          {tab() === "games" ? gamesTab() : null}
-          {tab() === "windows" ? windowsTab() : null}
-          {tab() === "processes" ? processesTab() : null}
-          {tab() === "power" ? powerTab() : null}
+          {displayPickerOpen() ? displayPicker() : null}
+          {!displayPickerOpen() && tab() === "games" ? gamesTab() : null}
+          {!displayPickerOpen() && tab() === "windows" ? windowsTab() : null}
+          {!displayPickerOpen() && tab() === "processes" ? processesTab() : null}
+          {!displayPickerOpen() && tab() === "power" ? powerTab() : null}
         </View>
         <Footer message={message()} busy={busy()} inputMode={inputMode()} />
       </View>
