@@ -148,29 +148,24 @@ GitHub Actions 两条流水线按 tag 前缀分流，tag 是版本号唯一真�
 
 | 流水线 | 触发 | 校验 | 构建与产物 |
 | --- | --- | --- | --- |
-| `.github/workflows/desktop-release.yml` | `desktop-v<语义版本>+<构建号>` | tag 语义版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS` |
-| `.github/workflows/mobile-release.yml` | `mobile-v<语义版本>+<构建号>` | tag 版本 == `pubspec.yaml` 的 `version` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze` |
-| `.workflow/mobile-release.yml`（Gitee Go） | Gitee 仓库推送同名 `mobile-v*` tag | tag 版本 == `pubspec.yaml`，且取回的 APK 与清单 SHA-256 一致 | 不重编：把 GitHub Release 的 APK + 同名 `.apk.sha256` 发到同 tag 的 Gitee Release |
-| `.workflow/desktop-release.yml`（Gitee Go） | Gitee 仓库推送同名 `desktop-v*` tag | tag 语义版本 == `Cargo.toml`，且 `QingLink.exe` 与 `SHA256SUMS` 一致 | 不重编：把 GitHub Release 的 `QingLink.exe` + `SHA256SUMS` 发到同 tag 的 Gitee Release |
+| `.github/workflows/desktop-release.yml` | `desktop-v<语义版本>+<构建号>` | tag 语义版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS`，随后同步到 Gitee Release |
+| `.github/workflows/mobile-release.yml` | `mobile-v<语义版本>+<构建号>` | tag 版本 == `pubspec.yaml` 的 `version` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze`，随后同步到 Gitee Release |
+| `.github/workflows/sync-gitee.yml` | 手动触发（`workflow_dispatch`） | GitHub Release 资产 SHA-256 校验 | 不重编：回填历史或最新 Release 到 Gitee，可指定逗号分隔的 tag 列表 |
 
-Gitee 流水线刻意**搬运**而非重编：GitHub 那一条已经用固定密钥签好名并跑过
+Gitee 侧只**搬运**而不重编：GitHub 那一条已经用固定密钥签好名并跑过
 `apksigner`、ZIP 与 zipalign 校验，桌面端也已内嵌固定版本的服务二进制，换一台 runner
-重编只会引入签名与工具链差异。
-tag 名先在本地 git 反查，取不到再按 `GITEE_COMMIT` 查 Gitee Tags API；手动执行或分支
-执行时提交不对应任何 tag，最后回退到最新的 `mobile-v*` tag。不依赖未公开的 tag 系统
-变量。脚本开头会关闭 xtrace，避免令牌被拼进 URL 后打到构建日志。
-它从 GitHub Release 取资产、核对 SHA-256 后上传，两个 Release 的资产文件名完全相同，
-所以客户端走同一套校验逻辑，`(APK 地址 + .sha256)` 的老客户端规则也照旧成立。
+重编只会引入签名与工具链差异。同步逻辑集中在复合动作
+`.github/actions/sync-gitee-release/action.yml`：发布流水线直接上传刚组装好的
+`release-assets/`；手动回填时先从 GitHub Release 取回资产并做 `sha256sum -c`，
+再调用 Gitee Releases API 创建/复用同 tag Release 并附加资产，全程在 GitHub runner 上完成，
+不依赖本机或 Gitee Go。两个 Release 的资产文件名完全相同，客户端走同一套校验逻辑，
+`(APK 地址 + .sha256)` 的老客户端规则也照旧成立。
 
-发布顺序是**先把 tag 推到 GitHub，等 GitHub Actions 产出 Release，再把同一个 tag
-推到 Gitee**。GitHub Release 还没就绪时 Gitee 流水线会失败，等前者跑完重跑即可；
-重跑会复用已存在的 Gitee Release；同名资产已存在时跳过上传，不会重复附加文件。
-需要在 Gitee Go 流水线编辑页的
-变量里配置 `QL_GITEE_TOKEN`（私人访问令牌，需仓库读写权限，建议设为密文变量）。
-变量名不能用 `GITEE_TOKEN`：`GITEE_` / `GO_` 是 Gitee Go 系统保留前缀，自定义变量
-会被拒绝。YAML 里的 `ref_variable: [QL_GITEE_TOKEN]` 是密文变量引用，不要删除，否则
-令牌不会注入。`QL_GITHUB_OWNER` / `QL_GITHUB_REPO` / `QL_GITEE_OWNER` / `QL_GITEE_REPO`
-在 `variables` 里按镜像仓库实际路径调整。
+只需在 GitHub 仓库 Settings → Secrets and variables → Actions 配置一个密文变量
+`GITEE_TOKEN`（Gitee 私人访问令牌，需仓库读写权限）。未配置时同步步骤只告警跳过，
+不影响 GitHub Release 发布；配置后每次发版自动同步。重跑或手动回填会复用已存在的
+Gitee Release，同名资产已存在时跳过上传，不会重复附加文件；脚本关闭 xtrace，
+令牌不会进入构建日志。Gitee 仓库需保留与 GitHub 相同的版本 tag（客户端按 tag 解析版本）。
 
 移动端与桌面端均并发查询 GitHub 与 Gitee：任一渠道可用即可升级，版本高者优先，
 版本相同优先 Gitee（国内下载更快）；下载与 SHA-256 校验始终回到命中该 release 的渠道。

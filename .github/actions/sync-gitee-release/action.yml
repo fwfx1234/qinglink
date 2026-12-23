@@ -1,0 +1,154 @@
+# 将 GitHub Release 资产同步到 Gitee Release（由 GitHub Actions 直接执行，不依赖本机）
+#
+# 两种用法：
+#   1. 发布流水线刚产出 release-assets/ 时：只传 assets_dir，直接上传本地资产；
+#   2. 回填历史 Release 时：只传 github_tag，先经 GitHub API 下载并校验 SHA-256，再上传。
+#
+# 幂等：Release 已存在则复用，同名资产已存在则跳过；重跑不会重复附加文件。
+# 令牌只通过环境变量传入，脚本关闭 xtrace，避免拼进 URL 后出现在日志中。
+
+name: 同步 Release 到 Gitee
+description: 把 GitHub Release 的资产校验并同步到同 tag 的 Gitee Release
+
+inputs:
+  tag:
+    description: 同名 Release tag（desktop-v* / mobile-v*）
+    required: true
+  name:
+    description: Gitee Release 显示名称
+    required: false
+  assets_dir:
+    description: 已组装好的本地资产目录（与 github_tag 二选一）
+    required: false
+  github_tag:
+    description: 从 GitHub Release 下载资产时使用的 tag（与 assets_dir 二选一）
+    required: false
+  token:
+    description: Gitee 私人访问令牌（仓库读写权限）
+    required: true
+
+outputs:
+  release_url:
+    description: 同步后的 Gitee Release 地址
+    value: ${{ steps.publish.outputs.release_url }}
+
+runs:
+  using: composite
+  steps:
+    - name: 从 GitHub Release 取回并校验资产
+      if: inputs.github_tag != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_TAG: ${{ inputs.github_tag }}
+      run: |
+        set -euo pipefail
+        set +x
+        STAGE=release-assets
+        rm -rf "$STAGE"
+        mkdir -p "$STAGE"
+        API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${GH_TAG}"
+        curl -fsSL --retry 3 --retry-delay 3 -H "Authorization: Bearer $GH_TOKEN" \
+          -H "Accept: application/vnd.github+json" "$API" -o gh-release.json
+        jq -r '.assets[] | [.name, .browser_download_url] | @tsv' gh-release.json > gh-assets.tsv
+        while IFS=$'\t' read -r NAME URL; do
+          [ -n "$NAME" ] || continue
+          curl -fsSL --retry 3 --retry-delay 3 -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/octet-stream" "$URL" -o "$STAGE/$NAME"
+        done < gh-assets.tsv
+        # 与客户端一致的校验规则：桌面端读 SHA256SUMS，移动端读 <APK>.sha256 或 SHA256SUMS。
+        if [ -f "$STAGE/SHA256SUMS" ]; then
+          (cd "$STAGE" && sha256sum -c SHA256SUMS)
+        else
+          for CHECK in "$STAGE"/*.apk.sha256; do
+            [ -f "$CHECK" ] || continue
+            (cd "$STAGE" && sha256sum -c "$(basename "$CHECK")")
+          done
+        fi
+        echo "已从 GitHub Release $GH_TAG 取回并校验资产："
+        ls -lh "$STAGE"
+
+    - name: 创建/复用 Gitee Release 并上传资产
+      id: publish
+      shell: bash
+      env:
+        GITEE_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+        RELEASE_NAME: ${{ inputs.name }}
+        ASSETS_DIR: ${{ inputs.assets_dir }}
+      run: |
+        set -euo pipefail
+        set +x
+        if [ -z "${GITEE_TOKEN:-}" ]; then
+          echo "::warning::未配置仓库 secret GITEE_TOKEN，跳过 Gitee Release 同步"
+          exit 0
+        fi
+        if [ -z "${ASSETS_DIR:-}" ]; then
+          ASSETS_DIR=release-assets
+        fi
+        if [ ! -d "$ASSETS_DIR" ]; then
+          echo "资产目录 $ASSETS_DIR 不存在" >&2
+          exit 1
+        fi
+
+        API="https://gitee.com/api/v5/repos/fwfx1234/qinglink"
+        NAME="${RELEASE_NAME:-QingLink $TAG}"
+        if [ -f gh-release.json ]; then
+          BODY=$(jq -r '.body // ""' gh-release.json)
+        else
+          BODY=""
+        fi
+
+        echo "=== 查询 Gitee Release $TAG ==="
+        curl -fsS -G "$API/releases" \
+          --data-urlencode "access_token=$GITEE_TOKEN" \
+          --data-urlencode "per_page=100" -o gitee-releases.json
+        RELEASE_ID=$(jq -r --arg tag "$TAG" '[.[] | select(.tag_name == $tag) | .id] | first // empty' gitee-releases.json)
+        if [ -z "$RELEASE_ID" ]; then
+          echo "=== 创建 Gitee Release $TAG ==="
+          jq -n \
+            --arg token "$GITEE_TOKEN" \
+            --arg tag "$TAG" \
+            --arg name "$NAME" \
+            --arg body "$BODY" \
+            --arg commit "${GITHUB_SHA:-master}" \
+            '{access_token: $token, tag_name: $tag, name: $name, body: $body,
+              prerelease: false, target_commitish: $commit}' > gitee-payload.json
+          CREATED=$(mktemp)
+          curl -fsS -X POST "$API/releases" \
+            -H 'Content-Type: application/json;charset=UTF-8' \
+            --data-binary @gitee-payload.json -o "$CREATED"
+          RELEASE_ID=$(jq -r '.id // empty' "$CREATED")
+          rm -f "$CREATED" gitee-payload.json
+          if [ -z "$RELEASE_ID" ]; then
+            echo "创建 Gitee Release 失败" >&2
+            exit 1
+          fi
+        else
+          echo "复用已有 Gitee Release（ID $RELEASE_ID）"
+        fi
+
+        echo "=== 上传资产（Release ID $RELEASE_ID）==="
+        curl -fsS -G "$API/releases/$RELEASE_ID" \
+          --data-urlencode "access_token=$GITEE_TOKEN" -o gitee-release.json
+        for FILE in "$ASSETS_DIR"/*; do
+          [ -f "$FILE" ] || continue
+          ASSET=$(basename "$FILE")
+          EXISTS=$(jq -r --arg name "$ASSET" '[.assets[]? | select(.name == $name)] | length' gitee-release.json)
+          if [ "$EXISTS" != "0" ]; then
+            echo "资产已存在，跳过：$ASSET"
+            continue
+          fi
+          curl -fsS -X POST "$API/releases/$RELEASE_ID/attach_files" \
+            -F "access_token=$GITEE_TOKEN" \
+            -F "file=@$FILE;filename=$ASSET" -o gitee-upload.json
+          if jq -e 'has("error")' gitee-upload.json > /dev/null; then
+            echo "上传资产失败：$ASSET" >&2
+            cat gitee-upload.json >&2
+            exit 1
+          fi
+          echo "已上传 $ASSET"
+        done
+        URL="https://gitee.com/fwfx1234/qinglink/releases/tag/$TAG"
+        echo "release_url=$URL" >> "$GITHUB_OUTPUT"
+        echo "Gitee Release 已就绪：$URL"

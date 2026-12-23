@@ -1,0 +1,66 @@
+# 手动把已有 GitHub Release 搬运到 Gitee（不重编、不需要本机参与）
+#
+# 用途：补发历史 Release，或在 GITEE_TOKEN 配置完成后一次性回填两端最新包。
+# 平时无需执行：desktop-release.yml / mobile-release.yml 在发布成功后会自动调用
+# .github/actions/sync-gitee-release 同步同名 Release。
+
+name: 同步已有 Release 到 Gitee
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: '要同步的 tag，逗号分隔（留空则同步最新桌面端与移动端 Release）'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tags_json: ${{ steps.plan.outputs.tags_json }}
+    steps:
+      - name: 解析待同步 tag
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TAGS:-}" ]; then
+            echo "$TAGS" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
+              | grep -v '^$' | jq -R . | jq -s -c . > tags.json
+          else
+            API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100"
+            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" "$API" -o gh-releases.json
+            jq -c '
+              ([.[] | select(.tag_name | startswith("desktop-v"))] | first | .tag_name // empty) as $desktop
+              | ([.[] | select(.tag_name | startswith("mobile-v"))] | first | .tag_name // empty) as $mobile
+              | [$desktop, $mobile] | map(select(. != ""))' gh-releases.json > tags.json
+          fi
+          echo "待同步：$(cat tags.json)"
+          echo "tags_json=$(cat tags.json)" >> "$GITHUB_OUTPUT"
+
+  sync:
+    needs: plan
+    if: needs.plan.outputs.tags_json != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.plan.outputs.tags_json) }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 同步 ${{ matrix.tag }} 到 Gitee Release
+        uses: ./.github/actions/sync-gitee-release
+        with:
+          tag: ${{ matrix.tag }}
+          github_tag: ${{ matrix.tag }}
+          token: ${{ secrets.GITEE_TOKEN }}

@@ -991,7 +991,7 @@ view.load(bundle.into());
 `mobile-v<语义版本>+<构建号>`。桌面端只认前者，移动端只认后者，互不干扰。检查时拉取
 releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌面）或
 `ParsedVersion`（移动端）比较；`+` 后的构建号参与比较——它是源码改动的递增序号。
-桌面端与移动端均并发查 GitHub 与 Gitee（同 tag、同文件名，Gitee 流水线只做搬运），
+桌面端与移动端均并发查 GitHub 与 Gitee（同 tag、同文件名，GitHub Actions 发布后直接搬运到 Gitee），
 单渠道失败降级，版本高者优先，版本相同优先可安装者（移动端）、再优先 Gitee（国内下载
 更快）；下载与校验始终回到命中渠道，不跨渠道混用地址。
 

@@ -138,3 +138,11 @@ jobs:
             注：旧版本客户端无法从本 release 自动更新，请手动下载安装。
           files: release-assets/*
           fail_on_unmatched_files: true
+
+      - name: 同步到 Gitee Release
+        uses: ./.github/actions/sync-gitee-release
+        with:
+          tag: ${{ github.ref_name }}
+          name: QingLink 桌面端 ${{ steps.version.outputs.version }}
+          assets_dir: release-assets
+          token: ${{ secrets.GITEE_TOKEN }}
