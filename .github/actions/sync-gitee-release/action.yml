@@ -93,9 +93,10 @@ runs:
           exit 1
         fi
 
+        # GitHub 海外 runner 到 Gitee 的大文件上传可能耗时十几分钟，留足 1 小时。
+        # --http1.1 与 -H 'Expect:' 避免跨境 multipart 上传在 100-continue 阶段卡住。
+        COMMON_CURL="--http1.1 --connect-timeout 60 --max-time 3600 -H Expect:"
         API="https://gitee.com/api/v5/repos/fwfx1234/qinglink"
-        # --http1.1 + -H 'Expect:' 避免 HTTP/2 与 100-continue 在跨境大文件上传时卡死
-        COMMON_CURL="--http1.1 --connect-timeout 30 --max-time 600 --retry 2 --retry-delay 3 -H Expect:"
         NAME="${RELEASE_NAME:-QingLink $TAG}"
         if [ -f gh-release.json ]; then
           BODY=$(jq -r '.body // ""' gh-release.json)
@@ -104,10 +105,18 @@ runs:
         fi
 
         echo "=== 查询 Gitee Release $TAG ==="
-        curl -fsS $COMMON_CURL -G "$API/releases" \
-          --data-urlencode "access_token=$GITEE_TOKEN" \
-          --data-urlencode "per_page=100" -o gitee-releases.json
-        RELEASE_ID=$(jq -r --arg tag "$TAG" '[.[] | select(.tag_name == $tag) | .id] | first // empty' gitee-releases.json)
+        RELEASE_ID=""
+        CODE=$(curl -sS $COMMON_CURL -o gitee-release.json -w '%{http_code}' \
+          -G "$API/releases/tags/$(printf '%s' "$TAG" | sed 's/+/%2B/g')" \
+          --data-urlencode "access_token=$GITEE_TOKEN")
+        if [ "$CODE" = "200" ]; then
+          RELEASE_ID=$(jq -r '.id // empty' gitee-release.json)
+        elif [ "$CODE" != "404" ]; then
+          echo "查询 Gitee Release 失败（HTTP $CODE）" >&2
+          cat gitee-release.json >&2
+          exit 1
+        fi
+
         if [ -z "$RELEASE_ID" ]; then
           echo "=== 创建 Gitee Release $TAG ==="
           jq -n \
@@ -118,12 +127,11 @@ runs:
             --arg commit "${GITHUB_SHA:-master}" \
             '{access_token: $token, tag_name: $tag, name: $name, body: $body,
               prerelease: false, target_commitish: $commit}' > gitee-payload.json
-          CREATED=$(mktemp)
           curl -fsS $COMMON_CURL -X POST "$API/releases" \
             -H 'Content-Type: application/json;charset=UTF-8' \
-            --data-binary @gitee-payload.json -o "$CREATED"
-          RELEASE_ID=$(jq -r '.id // empty' "$CREATED")
-          rm -f "$CREATED" gitee-payload.json
+            --data-binary @gitee-payload.json -o gitee-release.json
+          RELEASE_ID=$(jq -r '.id // empty' gitee-release.json)
+          rm -f gitee-payload.json
           if [ -z "$RELEASE_ID" ]; then
             echo "创建 Gitee Release 失败" >&2
             exit 1
@@ -132,10 +140,12 @@ runs:
           echo "复用已有 Gitee Release（ID $RELEASE_ID）"
         fi
 
-        echo "=== 上传资产（Release ID $RELEASE_ID）==="
-        curl -fsS $COMMON_CURL -G "$API/releases/$RELEASE_ID" \
-          --data-urlencode "access_token=$GITEE_TOKEN" -o gitee-release.json
-        # 先传校验清单再传大文件，便于快速定位网络问题，也保证partial状态下清单先就绪。
+        echo "=== 读取已有资产（Release ID $RELEASE_ID）==="
+        curl -fsS $COMMON_CURL -G "$API/releases/$RELEASE_ID/attach_files" \
+          --data-urlencode "access_token=$GITEE_TOKEN" \
+          --data-urlencode "per_page=100" -o gitee-release.json
+
+        # 先传校验清单再传大文件：清单小，失败时能快速定位网络问题。
         FILES=()
         for FILE in "$ASSETS_DIR"/*; do
           [ -f "$FILE" ] && FILES+=("$FILE")
@@ -156,15 +166,26 @@ runs:
         while IFS= read -r FILE; do
           [ -n "$FILE" ] || continue
           ASSET=$(basename "$FILE")
-          EXISTS=$(jq -r --arg name "$ASSET" '[.assets[]? | select(.name == $name)] | length' gitee-release.json)
+          EXISTS=$(jq -r --arg name "$ASSET" '[.[]? | select(.name == $name)] | length' gitee-release.json)
           if [ "$EXISTS" != "0" ]; then
             echo "资产已存在，跳过：$ASSET"
             continue
           fi
+          # 早期版本曾把 '+' 交给 Gitee 解析成空格，清理这类错误命名的旧资产。
+          BAD_NAME=$(printf '%s' "$ASSET" | sed 's/+/ /g')
+          BAD_ID=$(jq -r --arg name "$BAD_NAME" '[.[]? | select(.name == $name) | .id] | first // empty' gitee-release.json)
+          if [ -n "$BAD_ID" ]; then
+            echo "删除错误命名的旧资产：$BAD_NAME"
+            curl -fsS $COMMON_CURL -X DELETE \
+              "$API/releases/$RELEASE_ID/attach_files/$BAD_ID?access_token=$GITEE_TOKEN" -o /dev/null
+          fi
           echo "开始上传 $ASSET（$(stat -c%s "$FILE" 2>/dev/null || wc -c < "$FILE") 字节）"
+          # Gitee 会把 multipart filename 里的 '+' 解成空格，必须编码为 %2B，
+          # 否则移动端 APK 与 .sha256 文件名会与客户端期望的精确名字不符。
+          ENC_NAME=$(printf '%s' "$ASSET" | sed 's/+/%2B/g; s/ /%20/g')
           curl -fsS $COMMON_CURL -X POST "$API/releases/$RELEASE_ID/attach_files" \
             -F "access_token=$GITEE_TOKEN" \
-            -F "file=@$FILE;filename=$ASSET" -o gitee-upload.json \
+            -F "file=@$FILE;filename=$ENC_NAME" -o gitee-upload.json \
             -w "上传完成 $ASSET：HTTP %{http_code}，耗时 %{time_total}s，速度 %{speed_upload} B/s\n"
           if jq -e 'has("error")' gitee-upload.json > /dev/null; then
             echo "上传资产失败：$ASSET" >&2
