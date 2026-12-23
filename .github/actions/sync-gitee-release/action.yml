@@ -48,12 +48,14 @@ runs:
         rm -rf "$STAGE"
         mkdir -p "$STAGE"
         API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${GH_TAG}"
-        curl -fsSL --retry 3 --retry-delay 3 -H "Authorization: Bearer $GH_TOKEN" \
+        curl -fsSL --connect-timeout 30 --max-time 600 --retry 3 --retry-delay 3 \
+          -H "Authorization: Bearer $GH_TOKEN" \
           -H "Accept: application/vnd.github+json" "$API" -o gh-release.json
         jq -r '.assets[] | [.name, .browser_download_url] | @tsv' gh-release.json > gh-assets.tsv
         while IFS=$'\t' read -r NAME URL; do
           [ -n "$NAME" ] || continue
-          curl -fsSL --retry 3 --retry-delay 3 -H "Authorization: Bearer $GH_TOKEN" \
+          echo "从 GitHub Release 下载 $NAME"
+          curl -fsSL --connect-timeout 30 --max-time 600 --retry 3 --retry-delay 3 \
             -H "Accept: application/octet-stream" "$URL" -o "$STAGE/$NAME"
         done < gh-assets.tsv
         # 与客户端一致的校验规则：桌面端读 SHA256SUMS，移动端读 <APK>.sha256 或 SHA256SUMS。
@@ -92,6 +94,8 @@ runs:
         fi
 
         API="https://gitee.com/api/v5/repos/fwfx1234/qinglink"
+        # --http1.1 + -H 'Expect:' 避免 HTTP/2 与 100-continue 在跨境大文件上传时卡死
+        COMMON_CURL="--http1.1 --connect-timeout 30 --max-time 600 --retry 2 --retry-delay 3 -H Expect:"
         NAME="${RELEASE_NAME:-QingLink $TAG}"
         if [ -f gh-release.json ]; then
           BODY=$(jq -r '.body // ""' gh-release.json)
@@ -100,7 +104,7 @@ runs:
         fi
 
         echo "=== 查询 Gitee Release $TAG ==="
-        curl -fsS -G "$API/releases" \
+        curl -fsS $COMMON_CURL -G "$API/releases" \
           --data-urlencode "access_token=$GITEE_TOKEN" \
           --data-urlencode "per_page=100" -o gitee-releases.json
         RELEASE_ID=$(jq -r --arg tag "$TAG" '[.[] | select(.tag_name == $tag) | .id] | first // empty' gitee-releases.json)
@@ -115,7 +119,7 @@ runs:
             '{access_token: $token, tag_name: $tag, name: $name, body: $body,
               prerelease: false, target_commitish: $commit}' > gitee-payload.json
           CREATED=$(mktemp)
-          curl -fsS -X POST "$API/releases" \
+          curl -fsS $COMMON_CURL -X POST "$API/releases" \
             -H 'Content-Type: application/json;charset=UTF-8' \
             --data-binary @gitee-payload.json -o "$CREATED"
           RELEASE_ID=$(jq -r '.id // empty' "$CREATED")
@@ -129,26 +133,45 @@ runs:
         fi
 
         echo "=== 上传资产（Release ID $RELEASE_ID）==="
-        curl -fsS -G "$API/releases/$RELEASE_ID" \
+        curl -fsS $COMMON_CURL -G "$API/releases/$RELEASE_ID" \
           --data-urlencode "access_token=$GITEE_TOKEN" -o gitee-release.json
+        # 先传校验清单再传大文件，便于快速定位网络问题，也保证partial状态下清单先就绪。
+        FILES=()
         for FILE in "$ASSETS_DIR"/*; do
-          [ -f "$FILE" ] || continue
+          [ -f "$FILE" ] && FILES+=("$FILE")
+        done
+        sorted_files() {
+          for FILE in "${FILES[@]}"; do
+            case "$(basename "$FILE")" in
+              *.sha256|SHA256SUMS) echo "$FILE" ;;
+            esac
+          done
+          for FILE in "${FILES[@]}"; do
+            case "$(basename "$FILE")" in
+              *.sha256|SHA256SUMS) ;;
+              *) echo "$FILE" ;;
+            esac
+          done
+        }
+        while IFS= read -r FILE; do
+          [ -n "$FILE" ] || continue
           ASSET=$(basename "$FILE")
           EXISTS=$(jq -r --arg name "$ASSET" '[.assets[]? | select(.name == $name)] | length' gitee-release.json)
           if [ "$EXISTS" != "0" ]; then
             echo "资产已存在，跳过：$ASSET"
             continue
           fi
-          curl -fsS -X POST "$API/releases/$RELEASE_ID/attach_files" \
+          echo "开始上传 $ASSET（$(stat -c%s "$FILE" 2>/dev/null || wc -c < "$FILE") 字节）"
+          curl -fsS $COMMON_CURL -X POST "$API/releases/$RELEASE_ID/attach_files" \
             -F "access_token=$GITEE_TOKEN" \
-            -F "file=@$FILE;filename=$ASSET" -o gitee-upload.json
+            -F "file=@$FILE;filename=$ASSET" -o gitee-upload.json \
+            -w "上传完成 $ASSET：HTTP %{http_code}，耗时 %{time_total}s，速度 %{speed_upload} B/s\n"
           if jq -e 'has("error")' gitee-upload.json > /dev/null; then
             echo "上传资产失败：$ASSET" >&2
             cat gitee-upload.json >&2
             exit 1
           fi
-          echo "已上传 $ASSET"
-        done
+        done < <(sorted_files)
         URL="https://gitee.com/fwfx1234/qinglink/releases/tag/$TAG"
         echo "release_url=$URL" >> "$GITHUB_OUTPUT"
         echo "Gitee Release 已就绪：$URL"
