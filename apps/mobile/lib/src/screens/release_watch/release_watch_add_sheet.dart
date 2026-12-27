@@ -28,18 +28,10 @@ class _ReleaseWatchAddSheet extends StatefulWidget {
 
 class _ReleaseWatchAddSheetState extends State<_ReleaseWatchAddSheet> {
   final _controller = TextEditingController();
-  final _focus = FocusNode();
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
-  }
 
   @override
   void dispose() {
     _controller.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -60,9 +52,8 @@ class _ReleaseWatchAddSheetState extends State<_ReleaseWatchAddSheet> {
           ),
           TextField(
             controller: _controller,
-            focusNode: _focus,
             keyboardType: TextInputType.url,
-            autofillHints: const [AutofillHints.url],
+            textInputAction: TextInputAction.done,
             inputFormatters: [
               FilteringTextInputFormatter.deny(RegExp(r'\s')),
             ],
@@ -89,24 +80,6 @@ class _ReleaseWatchAddSheetState extends State<_ReleaseWatchAddSheet> {
                   ? (hasInput ? palette.danger : palette.textMuted)
                   : palette.brand,
             ),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          Row(
-            children: [
-              Text(
-                '试一试：',
-                style: AppText.meta.copyWith(color: palette.textSubtle),
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              ActionChip(
-                label: const Text('flutter/flutter'),
-                visualDensity: VisualDensity.compact,
-                onPressed: () {
-                  _controller.text = 'https://github.com/flutter/flutter';
-                  setState(() {});
-                },
-              ),
-            ],
           ),
           const SizedBox(height: AppSpacing.lg),
           PrimaryButton(

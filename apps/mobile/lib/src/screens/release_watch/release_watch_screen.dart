@@ -19,11 +19,19 @@ import 'release_watch_settings_sheet.dart';
 import 'release_watch_tile.dart';
 
 /// 版本更新监控页面。
-class ReleaseWatchScreen extends ConsumerWidget {
+class ReleaseWatchScreen extends ConsumerStatefulWidget {
   const ReleaseWatchScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ReleaseWatchScreen> createState() => _ReleaseWatchScreenState();
+}
+
+class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
+  /// 正在检查中的单个仓库 id，用于给「立即检查」按钮明确的加载反馈。
+  String? _checkingRepoId;
+
+  @override
+  Widget build(BuildContext context) {
     final palette = context.palette;
     final async = ref.watch(releaseWatchProvider);
     final state = async.valueOrNull ?? const ReleaseWatchState();
@@ -75,7 +83,7 @@ class ReleaseWatchScreen extends ConsumerWidget {
                 for (final repo in state.watches) ...[
                   ReleaseWatchTile(
                     repo: repo,
-                    checking: state.checking,
+                    checking: _checkingRepoId == repo.id,
                     onOpenNotes: () => _openNotes(context, ref, repo),
                     onCheck: () => _checkOne(context, ref, repo),
                     onDelete: () => _delete(context, ref, repo),
@@ -119,12 +127,26 @@ class ReleaseWatchScreen extends ConsumerWidget {
       current: state.settings,
     );
     if (updated == null || !context.mounted) return;
-    await ref.read(releaseWatchProvider.notifier).updateSettings(
-          intervalHours: updated.intervalHours,
-          channel: updated.channel,
-          customPrefix: updated.customPrefix,
-        );
-    if (context.mounted) context.showSuccessSnackBar('监控设置已保存');
+    try {
+      await ref.read(releaseWatchProvider.notifier).updateSettings(
+            intervalHours: updated.intervalHours,
+            channel: updated.channel,
+            customPrefix: updated.customPrefix,
+          );
+    } catch (error) {
+      if (context.mounted) context.showErrorSnackBar('保存设置失败：$error');
+      return;
+    }
+    if (!context.mounted) return;
+    final saved = ref.read(releaseWatchProvider).valueOrNull?.settings;
+    if (saved == null ||
+        saved.channel != updated.channel ||
+        saved.intervalHours != updated.intervalHours ||
+        saved.customPrefix != updated.customPrefix) {
+      context.showErrorSnackBar('设置未生效，请重试');
+    } else {
+      context.showSuccessSnackBar('监控设置已保存');
+    }
   }
 
   Future<void> _openNotes(
@@ -143,17 +165,32 @@ class ReleaseWatchScreen extends ConsumerWidget {
     WidgetRef ref,
     WatchedRepo repo,
   ) async {
-    await ref.read(releaseWatchProvider.notifier).checkRepo(repo.id, force: true);
+    if (_checkingRepoId != null) return;
+    setState(() => _checkingRepoId = repo.id);
+    Object? failure;
+    try {
+      await ref
+          .read(releaseWatchProvider.notifier)
+          .checkRepo(repo.id, force: true);
+    } catch (error) {
+      failure = error;
+    } finally {
+      if (mounted) setState(() => _checkingRepoId = null);
+    }
     if (!context.mounted) return;
-    final updated = ref
-        .read(releaseWatchProvider)
-        .valueOrNull
-        ?.watches
-        .firstWhere((item) => item.id == repo.id);
-    if (updated?.hasUpdate == true && !repo.hasUpdate) {
-      context.showInfoSnackBar('${repo.slug} 发现 ${updated!.unreadReleases.length} 条新版本');
-    } else if (updated?.lastError.isNotEmpty == true) {
-      context.showErrorSnackBar('检查失败：${updated!.lastError}');
+    final updated = ref.read(releaseWatchProvider).valueOrNull?.watches.firstWhere(
+          (item) => item.id == repo.id,
+          orElse: () => repo,
+        ) ??
+        repo;
+    if (failure != null || updated.lastError.isNotEmpty) {
+      context.showErrorSnackBar('检查失败：${failure ?? updated.lastError}');
+    } else if (updated.hasUpdate && !repo.hasUpdate) {
+      context.showInfoSnackBar(
+        '${repo.slug} 发现 ${updated.unreadReleases.length} 条新版本',
+      );
+    } else {
+      context.showSuccessSnackBar('${repo.slug} 已是最新版本');
     }
   }
 
@@ -298,9 +335,7 @@ class _StatusSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final settings = state.settings;
-    final channel = settings.lastSuccessChannel.isEmpty
-        ? settings.channel.label
-        : settings.lastSuccessChannel;
+    final channel = settings.channel.label;
     final lastAt = state.lastCheckAt;
     return AppCard(
       radius: AppRadius.lg,
@@ -320,15 +355,15 @@ class _StatusSummary extends StatelessWidget {
               children: [
                 Text(
                   lastAt.isEmpty
-                      ? '暂无检查记录 · 点击查看'
-                      : '最近检查 ${formatCheckTime(lastAt)} · 查看记录',
+                      ? '暂无刷新记录 · 点击查看'
+                      : '上次刷新 ${formatCheckTime(lastAt)} · 查看记录',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.label.copyWith(color: palette.textPrimary),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '每 ${settings.intervalHours} 小时检查 · 线路：$channel · 共 ${state.checkHistory.length} 条记录',
+                  '每 ${settings.intervalHours} 小时检查 · $channel · 共 ${state.checkHistory.length} 次刷新记录',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.meta.copyWith(color: palette.textMuted),

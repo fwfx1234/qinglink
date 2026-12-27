@@ -33,7 +33,7 @@ class ReleaseWatchState {
   final bool checking;
   final String lastGlobalCheckAt;
 
-  /// 每次检查的时间与结果摘要，按时间倒序；含自动、下拉刷新与手动检查。
+  /// 每次刷新（自动检查、下拉刷新、顶栏全部检查）的统一时间与结果摘要，按时间倒序。
   final List<WatchCheckRecord> checkHistory;
 
   /// 所有观察项尚未查看的更新总数。
@@ -144,7 +144,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
     try {
       await Future.wait(
         current.watches.map(
-          (item) => checkRepo(item.id, force: true, recordHistory: false),
+          (item) => checkRepo(item.id, force: true, consumeNewReleases: false),
         ),
       );
       final now = DateTime.now().toUtc().toIso8601String();
@@ -171,11 +171,12 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
   }
 
   /// 检查单个仓库，更新最新版本号、未读更新日志与上次使用通道。
-  /// [recordHistory] 为 false 时由 [checkAll] 统一记一条「全部」历史。
+  /// 单仓检查不单独写检查历史，刷新时间统一由 [checkAll] 记录；
+  /// [consumeNewReleases] 为 false 时把新增计数留给 [checkAll] 汇总。
   Future<void> checkRepo(
     String id, {
     bool force = false,
-    bool recordHistory = true,
+    bool consumeNewReleases = true,
   }) async {
     final current = _state;
     final index = current.watches.indexWhere((item) => item.id == id);
@@ -189,7 +190,6 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
     final target = parseGithubRepoTarget(repo.slug);
     if (target == null) return;
 
-    Object? failure;
     try {
       final result = await _repo.fetchLatest(
         target,
@@ -209,7 +209,6 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
       }
       _set(_state.copyWith(watches: watches, settings: settings));
     } catch (error) {
-      failure = error;
       final watches = [..._state.watches];
       watches[index] = repo.copyWith(
         lastCheckedAt: now,
@@ -217,17 +216,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
       );
       _set(_state.copyWith(watches: watches));
     }
-    if (recordHistory) {
-      _appendHistory(
-        WatchCheckRecord(
-          at: now,
-          scope: repo.slug,
-          checked: failure == null ? 1 : 0,
-          failed: failure == null ? 0 : 1,
-          newReleases: _takePendingNewReleases(),
-        ),
-      );
-    }
+    if (consumeNewReleases) _takePendingNewReleases();
     await _persist();
   }
 
@@ -303,17 +292,20 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
   }
 
   /// 更新检查间隔、网络通道或自定义镜像前缀。
+  /// 手动切换通道时清空上次成功线路，避免旧通道残留影响择优与界面展示。
   Future<void> updateSettings({
     int? intervalHours,
     ReleaseWatchChannel? channel,
     String? customPrefix,
   }) async {
     final current = _state;
+    final channelChanged = channel != null && channel != current.settings.channel;
     _set(current.copyWith(
       settings: current.settings.copyWith(
         intervalHours: intervalHours,
         channel: channel,
         customPrefix: customPrefix,
+        lastSuccessChannel: channelChanged ? '' : null,
       ),
     ));
     await _persist();
@@ -326,7 +318,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
         Duration(hours: intervalHours);
   }
 
-  /// 把一次检查记录插到历史最前面，超出上限时丢弃最旧的。
+  /// 把一次「全部」刷新记录插到历史最前面，超出上限时丢弃最旧的。
   void _appendHistory(WatchCheckRecord record) {
     final current = _state;
     _set(current.copyWith(

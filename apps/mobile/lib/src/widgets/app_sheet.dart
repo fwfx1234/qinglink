@@ -38,23 +38,18 @@ Future<T?> showAppSheet<T>(
 
 /// 弹层内容容器：负责左右 20、底部安全区 +16 与软键盘高度的留白。
 ///
-/// `showModalBottomSheet` 只处理顶部安全区，不会随输入法抬升；这里显式叠加
-/// `viewInsets.bottom` 并在键盘弹出时约束最大高度，保证输入框与底部按钮可见可点。
+/// `showModalBottomSheet` 只处理顶部安全区，不会随输入法抬升；这里用
+/// `AnimatedPadding` 叠加 `viewInsets.bottom` 把整个弹窗顶起来。
+/// **不能**按键盘有无切换 Widget 树结构（如 `keyboard > 0 ? ConstrainedBox : content`），
+/// 否则键盘弹出瞬间输入框会被卸载重建、焦点丢失，表现为「输入法一闪就收起」。
 class AppSheetBody extends StatelessWidget {
   const AppSheetBody({
     super.key,
     required this.child,
-    this.padding = const EdgeInsets.fromLTRB(
-      AppSpacing.xl,
-      0,
-      AppSpacing.xl,
-      AppSpacing.lg,
-    ),
     this.scrollable = false,
   });
 
   final Widget child;
-  final EdgeInsetsGeometry padding;
 
   /// 内容可能超出一屏时置 true，底部安全区只补一次。
   final bool scrollable;
@@ -62,40 +57,24 @@ class AppSheetBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final keyboard = media.viewInsets.bottom;
-    final bottom = media.viewPadding.bottom + AppSpacing.lg + keyboard;
-    final content = scrollable
-        ? SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [child],
-            ),
-          )
-        : Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [child],
-          );
-    return Padding(
+    final bottom = media.viewPadding.bottom +
+        AppSpacing.lg +
+        media.viewInsets.bottom;
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [child],
+    );
+    return AnimatedPadding(
       padding: EdgeInsets.only(
         left: AppSpacing.xl,
         right: AppSpacing.xl,
         bottom: bottom,
       ),
-      child: keyboard > 0
-          ? ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: (media.size.height -
-                        media.padding.top -
-                        media.viewPadding.bottom -
-                        keyboard -
-                        AppSpacing.lg)
-                    .clamp(0.0, double.infinity)
-                    .toDouble(),
-              ),
-              child: content,
-            )
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+      child: scrollable
+          ? SingleChildScrollView(child: content)
           : content,
     );
   }

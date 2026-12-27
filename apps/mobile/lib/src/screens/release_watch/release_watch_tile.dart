@@ -119,12 +119,28 @@ class ReleaseWatchTile extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              IconBtn(
-                icon: Icons.refresh_rounded,
-                tooltip: '立即检查',
-                tonal: true,
-                onPressed: checking ? null : onCheck,
-              ),
+              if (checking)
+                SizedBox(
+                  width: AppMetrics.minTap,
+                  height: AppMetrics.minTap,
+                  child: Center(
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: palette.brand,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                IconBtn(
+                  icon: Icons.refresh_rounded,
+                  tooltip: '立即检查',
+                  tonal: true,
+                  onPressed: onCheck,
+                ),
               const SizedBox(width: AppSpacing.xs),
               IconBtn(
                 icon: Icons.delete_outline_rounded,

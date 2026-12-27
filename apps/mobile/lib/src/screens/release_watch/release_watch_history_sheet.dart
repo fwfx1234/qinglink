@@ -35,14 +35,14 @@ class _ReleaseWatchHistorySheet extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           SheetHeader(
-            title: '检查记录',
-            description: '自动检查、下拉刷新与手动检查的时间都会保存在本地，最多 $releaseWatchHistoryLimit 条',
+            title: '刷新记录',
+            description: '自动检查、下拉刷新与顶栏「全部检查」共用同一刷新时间，每次记一条，最多 $releaseWatchHistoryLimit 条',
           ),
           if (history.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
               child: Text(
-                '还没有检查记录，下拉刷新或点击顶部「全部检查」即可开始记录。',
+                '还没有刷新记录，下拉刷新或点击顶部「全部检查」即可开始记录。',
                 textAlign: TextAlign.center,
                 style: AppText.meta.copyWith(color: palette.textMuted),
               ),
@@ -55,16 +55,6 @@ class _ReleaseWatchHistorySheet extends StatelessWidget {
                 icon: history[i].failed > 0
                     ? Icons.error_outline_rounded
                     : Icons.check_circle_outline_rounded,
-                trailing: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 96),
-                  child: Text(
-                    history[i].scope,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: AppText.tiny.copyWith(color: palette.textSubtle),
-                  ),
-                ),
               ),
               if (i < history.length - 1)
                 Divider(

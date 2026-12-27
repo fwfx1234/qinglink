@@ -100,7 +100,7 @@ class WatchCheckRecord {
   /// 检查完成时间（UTC ISO 8601 字符串）。
   final String at;
 
-  /// 检查范围：`全部` 或 `owner/repo`。
+  /// 检查范围；刷新记录统一为 `全部`（保留字段以兼容历史本地数据）。
   final String scope;
 
   /// 成功获取版本的仓库数。
