@@ -38,10 +38,12 @@ Future<T?> showAppSheet<T>(
 
 /// 弹层内容容器：负责左右 20、底部安全区 +16 与软键盘高度的留白。
 ///
-/// `showModalBottomSheet` 只处理顶部安全区，不会随输入法抬升；这里用
-/// `AnimatedPadding` 叠加 `viewInsets.bottom` 把整个弹窗顶起来。
-/// **不能**按键盘有无切换 Widget 树结构（如 `keyboard > 0 ? ConstrainedBox : content`），
-/// 否则键盘弹出瞬间输入框会被卸载重建、焦点丢失，表现为「输入法一闪就收起」。
+/// 键盘避让采用 Flutter 官方示例的标准做法：`showModalBottomSheet` 配置
+/// `isScrollControlled: true` + `useSafeArea: true`，内容底部用
+/// `MediaQuery.viewInsets.bottom` 的 [Padding] 顶起。`viewInsets` 由系统输入法
+/// 逐帧驱动，**不要再叠 [AnimatedPadding]**（会产生二次动画，观感迟滞），
+/// 也**不要**再加 `viewPadding.bottom`：`useSafeArea` 已在路由层处理底部安全区。
+/// 同时不要按键盘有无切换 Widget 树结构，否则输入框会被卸载重建、焦点丢失。
 class AppSheetBody extends StatelessWidget {
   const AppSheetBody({
     super.key,
@@ -56,23 +58,19 @@ class AppSheetBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final bottom = media.viewPadding.bottom +
-        AppSpacing.lg +
-        media.viewInsets.bottom;
+    // viewInsets 本身是随系统输入法动画变化的实时值，直接用 Padding 即可同步顶起。
+    final bottom = MediaQuery.viewInsetsOf(context).bottom + AppSpacing.lg;
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [child],
     );
-    return AnimatedPadding(
+    return Padding(
       padding: EdgeInsets.only(
         left: AppSpacing.xl,
         right: AppSpacing.xl,
         bottom: bottom,
       ),
-      duration: const Duration(milliseconds: 180),
-      curve: Curves.easeOut,
       child: scrollable
           ? SingleChildScrollView(child: content)
           : content,

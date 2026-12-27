@@ -113,8 +113,11 @@ List<WatchedRelease> parseReleaseAtom(
     final title = _decodeXmlText(_extractTag(entry, 'title'));
     final updated = _decodeXmlText(_extractTag(entry, 'updated'));
     final href = _extractAlternateLink(entry);
-    // Atom 的 <content type="html"> 整体被 XML 转义，先解一层实体再做标签剥离。
-    final content = stripHtmlTags(_decodeXmlText(_extractTag(entry, 'content')));
+    // Atom 的 <content type="html"> 整体被 XML 转义，先解一层实体再转成 Markdown，
+    // 让兜底通道的正文也能按 Markdown 友好渲染。
+    final content = htmlToMarkdown(
+      _decodeXmlText(_extractTag(entry, 'content')),
+    );
     var tag = '';
     final tagMatch = RegExp(r'/releases/tag/([^"?#<]+)').firstMatch(href);
     if (tagMatch != null) {
@@ -186,7 +189,75 @@ String _decodeXmlText(String raw) {
       .replaceAll('&amp;', '&');
 }
 
-/// 把 Release 正文的 HTML 片段转成适合手机阅读的纯文本。
+/// 把 Release 正文的 HTML 片段转成保留基础结构的 Markdown 文本。
+///
+/// GitHub Atom 订阅源的 `<content type="html">` 是 HTML；直接剥标签会丢失标题、
+/// 列表与链接，这里转成 `#` 标题、`-` 列表、`[文字](地址)` 链接、粗体与代码，
+/// 供 `flutter_markdown` 渲染。API JSON 通道拿到的本来就是 Markdown 原文，不走这里。
+String htmlToMarkdown(String html) {
+  var text = html
+      .replaceAll(RegExp(r'<(script|style)\b[^>]*>.*?</\1>',
+          dotAll: true, caseSensitive: false), '')
+      .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
+  text = text.replaceAllMapped(
+    RegExp(r'<a\b[^>]*href="([^"]*)"[^>]*>(.*?)</a>',
+        dotAll: true, caseSensitive: false),
+    (match) {
+      final href = _decodeXmlText(match.group(1) ?? '').trim();
+      final label = stripHtmlTags(match.group(2) ?? '').replaceAll('\n', ' ').trim();
+      if (href.isEmpty) return label;
+      if (label.isEmpty || label == href) return href;
+      return '[$label]($href)';
+    },
+  );
+  for (var level = 1; level <= 6; level++) {
+    final pattern = RegExp(
+      '<h$level\\b[^>]*>(.*?)</h$level>',
+      dotAll: true,
+      caseSensitive: false,
+    );
+    text = text.replaceAllMapped(pattern, (match) {
+      final title = stripHtmlTags(match.group(1) ?? '').replaceAll('\n', ' ').trim();
+      return title.isEmpty ? '\n\n' : '\n\n${'#' * level} $title\n\n';
+    });
+  }
+  text = text.replaceAllMapped(
+    RegExp(r'<li\b[^>]*>(.*?)</li>', dotAll: true, caseSensitive: false),
+    (match) => '\n- ${stripHtmlTags(match.group(1) ?? '').trim()}\n',
+  );
+  text = text
+      .replaceAllMapped(
+        RegExp(r'<(strong|b)\b[^>]*>(.*?)</\1>',
+            dotAll: true, caseSensitive: false),
+        (match) => '**${stripHtmlTags(match.group(2) ?? '')}**',
+      )
+      .replaceAllMapped(
+        RegExp(r'<(em|i)\b[^>]*>(.*?)</\1>',
+            dotAll: true, caseSensitive: false),
+        (match) => '*${stripHtmlTags(match.group(2) ?? '')}*',
+      )
+      .replaceAllMapped(
+        RegExp(r'<code\b[^>]*>(.*?)</code>',
+            dotAll: true, caseSensitive: false),
+        (match) => '`${stripHtmlTags(match.group(1) ?? '')}`',
+      )
+      .replaceAll(
+        RegExp(r'</(p|div|pre|ul|ol|blockquote)>', caseSensitive: false),
+        '\n\n',
+      )
+      .replaceAll(RegExp(r'<[^>]+>'), '');
+  text = _decodeXmlText(text);
+  text = text.replaceAllMapped(RegExp(r'&#(\d+);'), (match) {
+    final code = int.tryParse(match.group(1) ?? '');
+    return code == null ? match.group(0) ?? '' : String.fromCharCode(code);
+  });
+  return text
+      .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+
+/// 把 HTML 片段转成适合手机阅读的纯文本（用于行内标签的文本提取）。
 String stripHtmlTags(String html) {
   var text = html
       .replaceAll(RegExp(r'<(script|style)\b[^>]*>.*?</\1>',

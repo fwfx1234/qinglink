@@ -84,52 +84,6 @@ class ReleaseWatchSettings {
   }
 }
 
-/// 检查历史最多保留的条数（倒序）。
-const releaseWatchHistoryLimit = 30;
-
-/// 一次检查的时间与结果摘要；按时间倒序保留，便于核对「什么时候检查过」。
-class WatchCheckRecord {
-  const WatchCheckRecord({
-    required this.at,
-    required this.scope,
-    required this.checked,
-    required this.failed,
-    required this.newReleases,
-  });
-
-  /// 检查完成时间（UTC ISO 8601 字符串）。
-  final String at;
-
-  /// 检查范围；刷新记录统一为 `全部`（保留字段以兼容历史本地数据）。
-  final String scope;
-
-  /// 成功获取版本的仓库数。
-  final int checked;
-
-  /// 检查失败的仓库数。
-  final int failed;
-
-  /// 本次新发现的更新条数。
-  final int newReleases;
-
-  Map<String, Object?> toJson() => {
-        'at': at,
-        'scope': scope,
-        'checked': checked,
-        'failed': failed,
-        'newReleases': newReleases,
-      };
-
-  factory WatchCheckRecord.fromJson(Map<String, Object?> json) =>
-      WatchCheckRecord(
-        at: json['at'] as String? ?? '',
-        scope: json['scope'] as String? ?? '全部',
-        checked: (json['checked'] as num?)?.toInt() ?? 0,
-        failed: (json['failed'] as num?)?.toInt() ?? 0,
-        newReleases: (json['newReleases'] as num?)?.toInt() ?? 0,
-      );
-}
-
 /// 单条 Release 摘要（用于展示更新日志）。
 class WatchedRelease {
   const WatchedRelease({

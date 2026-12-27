@@ -163,6 +163,13 @@ GitHub Actions 三条流水线各司其职，**构建发布与 Gitee 搬运彻�
 放在主发布末尾会拖慢构建、让已成功发布的版本误报失败。需要国内镜像时再单独运行
 `sync-gitee.yml`，同步失败只影响该独立工作流，不影响 GitHub Release 与客户端升级。
 
+两条发布流水线在创建 Release 前都会自动生成**只含功能变化**的正文（`body_path:
+release-notes.md`）：取上一个同前缀 tag 到当前 tag 之间、改动落在对应端源码目录内的
+`feat` / `fix` 提交，去掉 conventional commit 前缀，并过滤版本号、构建号、CI、文档等
+维护性提交（最多 20 条；没有可展示条目时写「维护与稳定性改进」）。下载直链、文件
+字节数、SHA-256 与排障说明**不写进 Release 正文**——这些信息由客户端通道逻辑与
+`apps/mobile/README.md` 承载，Release 页面只回答「这个版本改了什么」。
+
 Gitee 侧只**搬运**而不重编：GitHub 那一条已经用固定密钥签好名并跑过
 `apksigner`、ZIP 与 zipalign 校验，桌面端也已内嵌固定版本的服务二进制，换一台 runner
 重编只会引入签名与工具链差异。同步逻辑集中在复合动作

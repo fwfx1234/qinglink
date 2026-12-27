@@ -124,24 +124,39 @@ jobs:
           [System.IO.File]::WriteAllText("$stage\SHA256SUMS", "$hash  QingLink.exe`n", [System.Text.UTF8Encoding]::new($false))
           Get-ChildItem -File $stage | Select-Object Name, Length
 
+      # Release 页面只展示面向用户的功能变化：取上一个同前缀 tag 到当前 tag 之间的
+      # feat / fix 提交，去掉 conventional commit 前缀与版本号、CI、文档等维护性提交。
+      - name: 生成功能变化正文
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $prev = git tag --list 'desktop-v*' --sort=-v:refname | Where-Object { $_ -ne $env:TAG } | Select-Object -First 1
+          $range = if ($prev) { "$prev..HEAD" } else { 'HEAD' }
+          # 先让 git 直接写 UTF-8 文件（LF），再用显式 UTF-8 读入，
+          # 避免 Windows runner 上原生命令输出按本地代码页解码导致中文乱码或吞换行。
+          git log $range --no-merges --pretty=format:'%s' --output=subjects.txt -- crates apps/desktop services protocol Cargo.toml
+          $subjects = if (Test-Path subjects.txt) { Get-Content subjects.txt -Encoding UTF8 } else { @() }
+          Remove-Item -Force subjects.txt -ErrorAction SilentlyContinue
+          $items = @()
+          foreach ($subject in $subjects) {
+            if ($subject -notmatch '^(feat|fix)(\([^)]*\))?!?:\s*(.+)$') { continue }
+            $text = $Matches[3].Trim()
+            if ($text -match '递增版本|版本号|构建号|bump') { continue }
+            $items += "- $text"
+            if ($items.Count -ge 20) { break }
+          }
+          if ($items.Count -eq 0) { $items = @('- 维护与稳定性改进') }
+          $content = "## 功能变化`n`n" + ($items -join "`n") + "`n"
+          [System.IO.File]::WriteAllText('release-notes.md', $content, [System.Text.UTF8Encoding]::new($false))
+          Get-Content release-notes.md -Encoding UTF8
+
       - name: 创建 Release 并上传资产
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: QingLink 桌面端 ${{ steps.version.outputs.version }}
-          body: |
-            桌面端版本 `${{ steps.version.outputs.version }}`。
-
-            资产说明：
-            - `QingLink.exe`：桌面端本体，自更新执行器已内置其中。
-            - `SHA256SUMS`：统一校验清单（GNU sha256sum 行格式）。
-            - 国内下载慢时可用加速直链（仅转发同一文件，可用 SHA256SUMS 校验）：
-              - `https://gh-proxy.org/https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/QingLink.exe`
-              - `https://ghfast.top/https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/QingLink.exe`
-
-            更新流程：手动下载并替换 QingLink.exe。服务身份重登记由新 exe 副本的
-            `--self-update` 执行器完成，不再单独发布更新器 exe。
-            注：旧版本客户端无法从本 release 自动更新，请手动下载安装。
+          body_path: release-notes.md
           files: release-assets/*
           fail_on_unmatched_files: true
           overwrite_files: true

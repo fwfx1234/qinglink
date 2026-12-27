@@ -13,7 +13,6 @@ import '../../theme/app_theme.dart';
 import '../../utils/snackbar_extension.dart';
 import '../../widgets/app_ui.dart';
 import 'release_watch_add_sheet.dart';
-import 'release_watch_history_sheet.dart';
 import 'release_watch_notes_sheet.dart';
 import 'release_watch_settings_sheet.dart';
 import 'release_watch_tile.dart';
@@ -60,7 +59,6 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
               const SizedBox(height: AppSpacing.sm),
               _StatusSummary(
                 state: state,
-                onHistory: () => _openHistory(context, state),
                 onSettings: () => _openSettings(context, ref, state),
               ),
               const SizedBox(height: AppSpacing.lg),
@@ -94,7 +92,7 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
               const SizedBox(height: AppSpacing.lg),
               Text(
                 '默认走 gh-proxy 国内加速通道，也可在设置里改用自定义镜像。'
-                '下拉刷新或点击顶部「全部检查」都会立即检查并记录时间；'
+                '下拉刷新或点击顶部「全部检查」会立即检查全部仓库，并在每个列表项更新上次检查时间；'
                 '仅监测公开仓库的 Release 元信息，首次添加记录当前版本为基线。',
                 style: AppText.meta.copyWith(color: palette.textSubtle),
               ),
@@ -194,13 +192,6 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
     }
   }
 
-  Future<void> _openHistory(
-    BuildContext context,
-    ReleaseWatchState state,
-  ) async {
-    await showReleaseWatchHistorySheet(context, history: state.checkHistory);
-  }
-
   Future<void> _checkAll(BuildContext context, WidgetRef ref) async {
     final before = ref.read(releaseWatchProvider).valueOrNull;
     if (before?.checking == true) return;
@@ -211,17 +202,17 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
     await ref.read(releaseWatchProvider.notifier).checkAll(force: true);
     if (!context.mounted) return;
     final state = ref.read(releaseWatchProvider).valueOrNull;
-    final latest = state == null || state.checkHistory.isEmpty
-        ? null
-        : state.checkHistory.first;
-    final clock = latest == null ? '' : '（${formatCheckTime(latest.at)}）';
-    if (latest != null && latest.checked == 0 && latest.failed > 0) {
-      context.showWarningSnackBar('检查失败$clock，请稍后重试或切换通道');
+    final failed =
+        state?.watches.where((item) => item.lastError.isNotEmpty).length ?? 0;
+    final total = state?.watches.length ?? 0;
+    if (failed > 0 && failed == total) {
+      context.showWarningSnackBar('检查失败，请稍后重试或切换通道');
       return;
     }
     final unread = state?.unreadCount ?? 0;
+    final failNote = failed > 0 ? '，$failed 个失败' : '';
     context.showSuccessSnackBar(
-      unread > 0 ? '检查完成$clock，共 $unread 条未读更新' : '检查完成$clock，暂无新版本',
+      unread > 0 ? '检查完成$failNote，共 $unread 条未读更新' : '检查完成$failNote，暂无新版本',
     );
   }
 
@@ -323,30 +314,25 @@ class _TopBar extends StatelessWidget {
 class _StatusSummary extends StatelessWidget {
   const _StatusSummary({
     required this.state,
-    required this.onHistory,
     required this.onSettings,
   });
 
   final ReleaseWatchState state;
-  final VoidCallback onHistory;
   final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final settings = state.settings;
-    final channel = settings.channel.label;
-    final lastAt = state.lastCheckAt;
     return AppCard(
       radius: AppRadius.lg,
       padding: const EdgeInsets.symmetric(
         horizontal: AppMetrics.cardPadding,
         vertical: AppSpacing.md,
       ),
-      onTap: onHistory,
       child: Row(
         children: [
-          Icon(Icons.history_rounded, size: 18, color: palette.brand),
+          Icon(Icons.rss_feed_rounded, size: 18, color: palette.brand),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Column(
@@ -354,16 +340,14 @@ class _StatusSummary extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  lastAt.isEmpty
-                      ? '暂无刷新记录 · 点击查看'
-                      : '上次刷新 ${formatCheckTime(lastAt)} · 查看记录',
+                  '每 ${settings.intervalHours} 小时自动检查',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.label.copyWith(color: palette.textPrimary),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '每 ${settings.intervalHours} 小时检查 · $channel · 共 ${state.checkHistory.length} 次刷新记录',
+                  '当前通道：${settings.channel.label}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.meta.copyWith(color: palette.textMuted),
