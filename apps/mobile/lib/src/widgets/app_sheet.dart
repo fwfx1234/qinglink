@@ -36,7 +36,10 @@ Future<T?> showAppSheet<T>(
   );
 }
 
-/// 弹层内容容器：负责左右 20、底部安全区 +16 的留白。
+/// 弹层内容容器：负责左右 20、底部安全区 +16 与软键盘高度的留白。
+///
+/// `showModalBottomSheet` 只处理顶部安全区，不会随输入法抬升；这里显式叠加
+/// `viewInsets.bottom` 并在键盘弹出时约束最大高度，保证输入框与底部按钮可见可点。
 class AppSheetBody extends StatelessWidget {
   const AppSheetBody({
     super.key,
@@ -58,20 +61,42 @@ class AppSheetBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.of(context).viewPadding.bottom + AppSpacing.lg;
+    final media = MediaQuery.of(context);
+    final keyboard = media.viewInsets.bottom;
+    final bottom = media.viewPadding.bottom + AppSpacing.lg + keyboard;
+    final content = scrollable
+        ? SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [child],
+            ),
+          )
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [child],
+          );
     return Padding(
       padding: EdgeInsets.only(
         left: AppSpacing.xl,
         right: AppSpacing.xl,
         bottom: bottom,
       ),
-      child: scrollable
-          ? SingleChildScrollView(child: child)
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [child],
-            ),
+      child: keyboard > 0
+          ? ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: (media.size.height -
+                        media.padding.top -
+                        media.viewPadding.bottom -
+                        keyboard -
+                        AppSpacing.lg)
+                    .clamp(0.0, double.infinity)
+                    .toDouble(),
+              ),
+              child: content,
+            )
+          : content,
     );
   }
 }

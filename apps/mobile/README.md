@@ -217,7 +217,7 @@ S8 是**手机端唯一的设置界面**，不再有第二处开关：
 - `AndroidManifest.xml` 声明 `REQUEST_INSTALL_PACKAGES`，Android 8+ 首次安装仍需用户在
   系统弹窗里允许「安装未知应用」；权限被拒时界面给出提示，不自动重试。
 - 下载不是自动安装：完成后停在「安装」按钮，由用户决定何时打断当前操作去安装。
-- 国内下载加速（可选/可配置）：检查更新页底部「下载加速设置」与「Release 观察」
+- 国内下载加速（可选/可配置）：检查更新页底部「下载加速设置」与「版本更新监控」
   共用同一套通道偏好（`providers/update_accel_provider.dart`、
   `services/github_accel.dart`，存于 `github_release_watch_v1` 的 `settings`）：
   - 自动（默认）：优先 Gitee 国内镜像；GitHub 资产依次尝试 `gh-proxy.org`、
@@ -296,9 +296,9 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
 `providers/update_provider.dart`（双渠道并发查询与择优、状态机、下载自检与安装动作）、
 `services/apk_installer.dart`（原生安装通道的 Dart 封装）。
 
-## Release 观察
+## 版本更新监控
 
-「更多」→「Release 观察」（路由 `AppRoutes.releaseWatch`）用于关注任意公开 GitHub 仓库的
+「更多」→「版本更新监控」（路由 `AppRoutes.releaseWatch`）用于关注任意公开 GitHub 仓库的
 新版本，与本应用自身的「检查更新」是两套独立功能，未配对电脑时也能使用。
 
 - 添加方式：粘贴仓库主页、`/releases`、`/releases/tag/...`、`releases.atom` 链接，

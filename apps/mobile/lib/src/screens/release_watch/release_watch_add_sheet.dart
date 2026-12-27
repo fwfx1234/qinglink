@@ -49,6 +49,7 @@ class _ReleaseWatchAddSheetState extends State<_ReleaseWatchAddSheet> {
     final target = parseGithubRepoTarget(_controller.text);
     final hasInput = _controller.text.trim().isNotEmpty;
     return AppSheetBody(
+      scrollable: true,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

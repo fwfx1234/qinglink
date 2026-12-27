@@ -1,4 +1,4 @@
-/// GitHub Release 观察页（「更多」→ Release 观察）。
+/// GitHub Release 监控页（「更多」→ 版本更新监控）。
 ///
 /// 离线可用：订阅、版本记录与更新日志全部保存在手机本地，检查网络靠
 /// 直连 / 国内加速代理 / Atom 多通道自动择优，不依赖 PC 配对连接。
@@ -17,7 +17,7 @@ import 'release_watch_notes_sheet.dart';
 import 'release_watch_settings_sheet.dart';
 import 'release_watch_tile.dart';
 
-/// Release 观察页面。
+/// 版本更新监控页面。
 class ReleaseWatchScreen extends ConsumerWidget {
   const ReleaseWatchScreen({super.key});
 
@@ -65,7 +65,7 @@ class ReleaseWatchScreen extends ConsumerWidget {
                 )
               else ...[
                 SectionHeading(
-                  title: '观察列表',
+                  title: '监控列表',
                   trailing: state.unreadCount > 0
                       ? Text(
                           '${state.unreadCount} 条未读更新',
@@ -140,7 +140,7 @@ class ReleaseWatchScreen extends ConsumerWidget {
           channel: updated.channel,
           customPrefix: updated.customPrefix,
         );
-    if (context.mounted) context.showSuccessSnackBar('观察设置已保存');
+    if (context.mounted) context.showSuccessSnackBar('监控设置已保存');
   }
 
   Future<void> _openNotes(
@@ -217,7 +217,7 @@ class _TopBar extends StatelessWidget {
           ),
           const SizedBox(width: AppSpacing.md),
           Text(
-            'Release 观察',
+            '版本更新监控',
             style: AppText.sectionTitle.copyWith(color: palette.textPrimary),
           ),
           const Spacer(),

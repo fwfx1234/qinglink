@@ -91,7 +91,7 @@ class MoreTab extends ConsumerWidget {
               _MenuRow(
                 icon: Icons.rss_feed_rounded,
                 tone: AppColors.violet,
-                title: 'Release 观察',
+                title: '版本更新监控',
                 subtitle: 'GitHub 新版本与更新日志',
                 trailing: unreadCount > 0
                     ? Container(

@@ -17,7 +17,7 @@ const releaseWatchIntervals = <int>[1, 6, 12, 24];
 Future<ReleaseWatchSettings?> showReleaseWatchSettingsSheet(
   BuildContext context, {
   required ReleaseWatchSettings current,
-  String title = '观察设置',
+  String title = '监控设置',
   String description = '自动检查频率与 GitHub 访问通道',
   bool showInterval = true,
 }) {
@@ -130,7 +130,7 @@ class _ReleaseWatchSettingsSheetState
           Text(
             '「自动」会并发尝试直连与 gh-proxy / v6.gh-proxy 国内加速节点，'
             '谁快用谁并记住成功线路；全部失败时回退到 Releases Atom。'
-            'Release 观察、检查更新与 APK 下载共用这里的通道选择：'
+            '版本更新监控、检查更新与 APK 下载共用这里的通道选择：'
             '下载会按所选线路依次尝试并回退，校验清单与 APK 始终来自同一线路，'
             '下载后仍逐项核对哈希与签名。仅请求公开信息，不发送账号凭据。',
             style: AppText.meta.copyWith(color: palette.textSubtle),
