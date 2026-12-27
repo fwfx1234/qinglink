@@ -1,8 +1,9 @@
 # 手动把已有 GitHub Release 搬运到 Gitee（不重编、不需要本机参与）
 #
-# 用途：补发历史 Release，或在 GITEE_TOKEN 配置完成后一次性回填两端最新包。
-# 平时无需执行：desktop-release.yml / mobile-release.yml 在发布成功后会自动调用
-# .github/actions/sync-gitee-release 同步同名 Release。
+# 用途：按需把已发布的 GitHub Release 同步到 Gitee 国内镜像，也用于补发历史 Release。
+# 与打包发布彻底分离：desktop-release.yml / mobile-release.yml 只负责构建并发布
+# GitHub Release，绝不调用本流程；跨境上传慢且易报错，是否同步、何时同步由人决定，
+# 同步失败也不会让主发布流水线变红。
 
 name: 同步已有 Release 到 Gitee
 

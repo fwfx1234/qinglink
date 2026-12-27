@@ -146,10 +146,4 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: true
 
-      - name: 同步到 Gitee Release
-        uses: ./.github/actions/sync-gitee-release
-        with:
-          tag: ${{ github.ref_name }}
-          name: QingLink 桌面端 ${{ steps.version.outputs.version }}
-          assets_dir: release-assets
-          token: ${{ secrets.GITEE_TOKEN }}
+      # Gitee 同步独立在 sync-gitee.yml 手动触发：跨境上传慢且易报错，不连累主发布。

@@ -226,8 +226,9 @@ S8 是**手机端唯一的设置界面**，不再有第二处开关：
     前缀）；切换后立即生效，不必重启。
   - 校验清单与 APK 按同一候选顺序配对尝试，保证两者来自同一线路；任一线路失败
     自动回退下一条，下载后仍逐项核对字节数、SHA256、包名、versionCode 与签名。
-  - 发布流水线另把同名资产同步到 Gitee Release；若 Gitee 同步失败，GitHub Release
-    正文也提供 `gh-proxy.org` / `ghfast.top` 加速直链供手动下载。
+  - Gitee 镜像由独立的「同步已有 Release 到 Gitee」工作流按需手动搬运（不连累
+    主发布，跨境上传慢或失败也不影响 GitHub Release）；未同步时 GitHub Release
+    正文提供 `gh-proxy.org` / `ghfast.top` 加速直链供手动下载。
 
 ### 发布签名
 
