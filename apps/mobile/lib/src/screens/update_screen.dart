@@ -9,10 +9,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../providers/release_watch_provider.dart';
+import '../providers/update_accel_provider.dart';
 import '../providers/update_provider.dart';
 import '../theme/app_theme.dart';
 import '../utils/snackbar_extension.dart';
 import '../widgets/app_ui.dart';
+import 'release_watch/release_watch_settings_sheet.dart';
 import 'update_widgets.dart';
 
 class UpdateScreen extends ConsumerWidget {
@@ -108,8 +111,16 @@ class UpdateScreen extends ConsumerWidget {
         ),
       ],
       const SizedBox(height: AppSpacing.lg),
+      SecondaryButton(
+        label: '下载加速设置',
+        icon: Icons.speed_rounded,
+        expand: true,
+        onPressed: () => _openAccelSettings(context, ref),
+      ),
+      const SizedBox(height: AppSpacing.md),
       Text(
         '更新包来自本项目的 GitHub 或 Gitee Release，页面会标明实际渠道。'
+        '国内网络可在「下载加速设置」里选择代理或自定义镜像，失败自动回退。'
         '下载完成后会依次核对字节数、SHA256、包名、版本号与签名指纹，'
         '任一项不符都不会进入安装环节。',
         style: AppText.meta.copyWith(color: palette.textSubtle),
@@ -184,6 +195,25 @@ class UpdateScreen extends ConsumerWidget {
         context.showInfoSnackBar('当前平台不支持应用内安装，请前往发布页');
       case InstallOutcome.launched:
         break;
+    }
+  }
+
+  Future<void> _openAccelSettings(BuildContext context, WidgetRef ref) async {
+    final current = ref.read(updateAccelSettingsProvider);
+    final updated = await showReleaseWatchSettingsSheet(
+      context,
+      current: current,
+      title: '更新下载加速',
+      description: '选择安装包与校验清单的下载线路',
+      showInterval: false,
+    );
+    if (updated == null || !context.mounted) return;
+    await ref.read(releaseWatchProvider.notifier).updateSettings(
+          channel: updated.channel,
+          customPrefix: updated.customPrefix,
+        );
+    if (context.mounted) {
+      context.showInfoSnackBar('下载通道已设为：${updated.channel.label}');
     }
   }
 

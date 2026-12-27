@@ -12,20 +12,38 @@ import '../../widgets/app_ui.dart';
 const releaseWatchIntervals = <int>[1, 6, 12, 24];
 
 /// 打开设置弹层；返回更新后的设置，取消返回 `null`。
+///
+/// 更新页复用本弹层时传 [showInterval: false]，只露出下载通道配置。
 Future<ReleaseWatchSettings?> showReleaseWatchSettingsSheet(
   BuildContext context, {
   required ReleaseWatchSettings current,
+  String title = '观察设置',
+  String description = '自动检查频率与 GitHub 访问通道',
+  bool showInterval = true,
 }) {
   return showAppSheet<ReleaseWatchSettings>(
     context,
-    builder: (_) => _ReleaseWatchSettingsSheet(initial: current),
+    builder: (_) => _ReleaseWatchSettingsSheet(
+      initial: current,
+      title: title,
+      description: description,
+      showInterval: showInterval,
+    ),
   );
 }
 
 class _ReleaseWatchSettingsSheet extends StatefulWidget {
-  const _ReleaseWatchSettingsSheet({required this.initial});
+  const _ReleaseWatchSettingsSheet({
+    required this.initial,
+    required this.title,
+    required this.description,
+    required this.showInterval,
+  });
 
   final ReleaseWatchSettings initial;
+  final String title;
+  final String description;
+  final bool showInterval;
 
   @override
   State<_ReleaseWatchSettingsSheet> createState() =>
@@ -60,27 +78,26 @@ class _ReleaseWatchSettingsSheetState
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const SheetHeader(
-            title: '观察设置',
-            description: '自动检查频率与 GitHub 访问通道',
-          ),
-          Text(
-            '自动检查间隔',
-            style: AppText.cardTitle.copyWith(color: palette.textPrimary),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Wrap(
-            spacing: AppSpacing.sm,
-            children: [
-              for (final hours in releaseWatchIntervals)
-                ChoiceChip(
-                  label: Text('$hours 小时'),
-                  selected: _interval == hours,
-                  onSelected: (_) => setState(() => _interval = hours),
-                ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.lg),
+          SheetHeader(title: widget.title, description: widget.description),
+          if (widget.showInterval) ...[
+            Text(
+              '自动检查间隔',
+              style: AppText.cardTitle.copyWith(color: palette.textPrimary),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.sm,
+              children: [
+                for (final hours in releaseWatchIntervals)
+                  ChoiceChip(
+                    label: Text('$hours 小时'),
+                    selected: _interval == hours,
+                    onSelected: (_) => setState(() => _interval = hours),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
           Text(
             '网络访问通道',
             style: AppText.cardTitle.copyWith(color: palette.textPrimary),
@@ -113,7 +130,9 @@ class _ReleaseWatchSettingsSheetState
           Text(
             '「自动」会并发尝试直连与 gh-proxy / v6.gh-proxy 国内加速节点，'
             '谁快用谁并记住成功线路；全部失败时回退到 Releases Atom。'
-            '仅请求公开仓库的 Release 信息，不发送任何账号凭据。',
+            'Release 观察、检查更新与 APK 下载共用这里的通道选择：'
+            '下载会按所选线路依次尝试并回退，校验清单与 APK 始终来自同一线路，'
+            '下载后仍逐项核对哈希与签名。仅请求公开信息，不发送账号凭据。',
             style: AppText.meta.copyWith(color: palette.textSubtle),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -132,7 +151,7 @@ class _ReleaseWatchSettingsSheetState
     final prefix = _channel == ReleaseWatchChannel.custom ? _customPrefix : '';
     Navigator.of(context).pop(
       widget.initial.copyWith(
-        intervalHours: _interval,
+        intervalHours: widget.showInterval ? _interval : widget.initial.intervalHours,
         channel: _channel,
         customPrefix: prefix,
       ),

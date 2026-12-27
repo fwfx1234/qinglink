@@ -12,7 +12,9 @@ import 'package:path_provider/path_provider.dart';
 import '../data/repositories/update_repository.dart';
 import '../models/update_info.dart';
 import '../services/apk_installer.dart';
+import '../services/github_accel.dart';
 import 'app_version_provider.dart';
+import 'update_accel_provider.dart';
 
 /// 更新流程阶段。
 enum UpdatePhase {
@@ -234,6 +236,14 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
       return;
     }
     if (state0!.phase == UpdatePhase.downloading) return;
+    final settings = ref.read(updateAccelSettingsProvider);
+    // 清单与 APK 按同一顺序生成候选线路：Gitee 保持原样，GitHub 可按偏好走
+    // 代理 / 自定义镜像，首条失败时自动回退下一条。
+    final sumsUrls = GithubAccel.candidates(release.checksumUrl, settings);
+    final apkUrls = GithubAccel.candidates(release.apkUrl, settings);
+    final attempts = sumsUrls.length > apkUrls.length
+        ? sumsUrls.length
+        : apkUrls.length;
     _set((s) => s.copyWith(
           phase: UpdatePhase.downloading,
           progress: 0,
@@ -242,42 +252,58 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
           clearError: true,
           clearApk: true,
         ));
-    final repo = _repositoryFor(release);
-    try {
-      final sums = await repo.fetchChecksums(release.checksumUrl);
-      final expected = sums[release.apkName.toLowerCase()] ??
-          (throw '校验清单缺少 APK 条目：${release.apkName}');
-      final dir = await getApplicationDocumentsDirectory();
-      final updatesDir = Directory('${dir.path}${Platform.pathSeparator}updates');
-      await updatesDir.create(recursive: true);
-      final file = File('${updatesDir.path}${Platform.pathSeparator}${release.apkName}');
-      // 同名旧文件先删：断点残留的文件长度可能看着"像个 APK"，但缺尾部签名块，
-      // 交给安装器只会得到一句「安装包未包含任何证书」。
-      if (await file.exists()) await file.delete();
-      await repo.downloadApk(release.apkUrl, file, (downloaded, total) {
-        final percent = total <= 0 ? 0 : (downloaded * 100 / total).round();
-        _set((s) => s.copyWith(
-              downloadedBytes: downloaded,
-              totalBytes: total,
-              progress: percent > 100 ? 100 : percent,
-            ));
-      });
-      await _verifyDownloadedApk(file, release, expected);
-      final identity = await _installer.inspect(file.path);
-      final bytes = await file.length();
-      _set((s) => s.copyWith(
-            phase: UpdatePhase.ready,
-            apkPath: file.path,
-            apkIdentity: identity,
-            apkBytes: bytes,
-          ));
-    } catch (error) {
-      _set((s) => s.copyWith(
-            phase: UpdatePhase.error,
-            error: '$error',
-            clearApk: true,
-          ));
+    final errors = <String>[];
+    for (var i = 0; i < attempts; i++) {
+      final sumsUrl = sumsUrls[i < sumsUrls.length ? i : sumsUrls.length - 1];
+      final apkUrl = apkUrls[i < apkUrls.length ? i : apkUrls.length - 1];
+      try {
+        await _downloadAndVerify(release, sumsUrl, apkUrl);
+        return;
+      } catch (error) {
+        errors.add('线路 ${i + 1}：$error');
+      }
     }
+    _set((s) => s.copyWith(
+          phase: UpdatePhase.error,
+          error: '${errors.take(3).join('；')}（已尝试 $attempts 条线路）',
+          clearApk: true,
+        ));
+  }
+
+  /// 走单条线路下载清单与 APK，并完成完整校验；失败时抛给 [download] 回退下一条。
+  Future<void> _downloadAndVerify(
+    ReleaseInfo release,
+    String sumsUrl,
+    String apkUrl,
+  ) async {
+    final repo = _repositoryFor(release);
+    final sums = await repo.fetchChecksums(sumsUrl);
+    final expected = sums[release.apkName.toLowerCase()] ??
+        (throw '校验清单缺少 APK 条目：${release.apkName}');
+    final dir = await getApplicationDocumentsDirectory();
+    final updatesDir = Directory('${dir.path}${Platform.pathSeparator}updates');
+    await updatesDir.create(recursive: true);
+    final file = File('${updatesDir.path}${Platform.pathSeparator}${release.apkName}');
+    // 同名旧文件或上一条线路的半成品先删：截断的包看着像 APK，却缺尾部签名块，
+    // 交给安装器只会得到一句「安装包未包含任何证书」。
+    if (await file.exists()) await file.delete();
+    await repo.downloadApk(apkUrl, file, (downloaded, total) {
+      final percent = total <= 0 ? 0 : (downloaded * 100 / total).round();
+      _set((s) => s.copyWith(
+            downloadedBytes: downloaded,
+            totalBytes: total,
+            progress: percent > 100 ? 100 : percent,
+          ));
+    });
+    await _verifyDownloadedApk(file, release, expected);
+    final identity = await _installer.inspect(file.path);
+    final bytes = await file.length();
+    _set((s) => s.copyWith(
+          phase: UpdatePhase.ready,
+          apkPath: file.path,
+          apkIdentity: identity,
+          apkBytes: bytes,
+        ));
   }
 
   /// 安装前把「这包到底对不对」查清楚，而不是丢给系统安装器去猜。
