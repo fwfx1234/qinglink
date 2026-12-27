@@ -303,7 +303,7 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     if (identity.packageName != qinglinkPackageName) {
       throw '安装包的应用标识不对（${identity.packageName}），已停止安装';
     }
-    final expectedCode = ParsedVersion.parse(release.version).build;
+    final expectedCode = _expectedVersionCode(release.version);
     if (expectedCode > 0 && identity.versionCode != expectedCode) {
       throw '安装包版本是 ${identity.versionCode}，与发布的 $expectedCode 不一致，请重新下载';
     }
@@ -311,6 +311,14 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     if (installed != null && !ApkInstaller.sameSigner(installed, identity)) {
       throw '新安装包的签名与当前已装版本不一致，无法覆盖安装；请先卸载旧版再装';
     }
+  }
+
+  /// 与 CI 的 Android versionCode 派生公式保持一致：三位语义版本按
+  /// `major*10000 + minor*100 + patch` 计算；历史带 `+构建号` 的 release 直接取显式构建号。
+  static int _expectedVersionCode(String version) {
+    final parsed = ParsedVersion.parse(version);
+    if (version.contains('+')) return parsed.build;
+    return parsed.major * 10000 + parsed.minor * 100 + parsed.patch;
   }
 
   static String _mb(int bytes) => (bytes / 1024 / 1024).toStringAsFixed(1);

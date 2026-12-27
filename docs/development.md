@@ -101,25 +101,30 @@ cd apps\mobile; flutter pub get; flutter run
 
 ### 2.4 版本号
 
-桌面端与服务端共用一个版本号，形如 `0.1.0+13`：
+桌面端、服务端与移动端统一使用**三位语义版本**，形如 `1.0.1`（见根 `Cargo.toml`
+的 `[workspace.package] version` 与 `apps/mobile/pubspec.yaml` 的 `version`，两者保持同步）：
 
-- `+` 之前是 `Cargo.toml` 的 `[workspace.package] version`，**手工维护**：功能变了改
-  minor，只有修 bug 改 patch，破坏性变更改 major。
-- `+` 之后是构建号，由 `crates/qinglink-version/build.rs` **自动维护**：被跟踪的源码
-  （`crates/*`、`apps/desktop/src`、`apps/desktop/nsh-panel`、`apps/desktop/assets`、
-  `services/qinglink-service/src`、`protocol/`，以及根 `Cargo.toml`、桌面端的 `.rc`
-  与应用清单）指纹一变就加一，同一份源码重复构建不会变。`assets/input/` 下的服务
-  二进制是构建产物，**不计入**指纹——否则刷新服务资源会让桌面端的号无谓地涨。
+- 用户可见版本号与 Release tag 均为三位（`desktop-v1.0.1` / `mobile-v1.0.1`），
+  **手工维护**：功能变了改 minor，只有修 bug 改 patch，破坏性变更改 major；
+  不再把 `+构建号` 写进 tag 或界面。旧 tag（如 `mobile-v1.0.0+13`）仍被客户端兼容。
+- 构建号只用于平台内部单调递增的整数（Windows 文件属性第四段 / Android versionCode），
+  由三位版本按 `major*10000 + minor*100 + patch` 派生（如 `1.0.1` → `10001`），
+  与移动端 `update_provider.dart` 的 `_expectedVersionCode` 保持同一公式。
+  这样既保证 APK 的 versionCode 严格大于旧包，也不必把构建号暴露给用户。
 
-状态记在 `crates/qinglink-version/build-number.txt`（第一行构建号，第二行上次的源码指纹）。
-**它与代码一起提交**：每次改动跑一次构建，这个文件就会变，提交时带上即可。如果它没被提交，
-换一台机器构建会从旧号继续，版本号可能出现回退。
+桌面端**本地开发构建**的内部构建号仍由 `crates/qinglink-version/build.rs` 自动维护：
+被跟踪的源码（`crates/*`、`apps/desktop/src`、`apps/desktop/nsh-panel`、
+`apps/desktop/assets`、`services/qinglink-service/src`、`protocol/`，以及根 `Cargo.toml`、
+桌面端的 `.rc` 与应用清单）指纹一变就加一，同一份源码重复构建不会变。`assets/input/`
+下的服务二进制是构建产物，**不计入**指纹——否则刷新服务资源会让桌面端的号无谓地涨。
+状态记在 `crates/qinglink-version/build-number.txt`（第一行构建号，第二行上次的源码指纹），
+**它与代码一起提交**：每次改动跑一次构建，这个文件就会变，提交时带上即可。
 
-**CI 发布构建是例外**：流水线从 Release tag（形如 `desktop-v0.1.0+29`）解析出构建号，
-写入环境变量 `QINGLINK_CI_BUILD_NUMBER` 后再构建。此时 `build.rs` 直接用注入的构建号，
-既不算源码指纹也不写回状态文件——因为 CI checkout 出来的文件修改时间全部重置，照常算
-指纹必然与仓库里存的对不上而白白自增，导致产物版本与 tag 不一致。本地开发不设这个变量，
-行为不变。
+**CI 发布构建是例外**：两条流水线从三位 tag 派生构建号（桌面端写入环境变量
+`QINGLINK_CI_BUILD_NUMBER`，移动端传给 `flutter build apk --build-number`）。
+此时 `build.rs` 直接用注入的构建号，既不算源码指纹也不写回状态文件——因为 CI
+checkout 出来的文件修改时间全部重置，照常算指纹必然与仓库里存的对不上而白白自增，
+导致产物版本与 tag 不一致。本地开发不设这个变量，行为不变。
 
 版本号出现在四个地方，都取自同一份 `qinglink_version::VERSION`：
 
@@ -148,8 +153,8 @@ GitHub Actions 两条流水线按 tag 前缀分流，tag 是版本号唯一真�
 
 | 流水线 | 触发 | 校验 | 构建与产物 |
 | --- | --- | --- | --- |
-| `.github/workflows/desktop-release.yml` | `desktop-v<语义版本>+<构建号>` | tag 语义版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS`，随后同步到 Gitee Release |
-| `.github/workflows/mobile-release.yml` | `mobile-v<语义版本>+<构建号>` | tag 版本 == `pubspec.yaml` 的 `version` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze`，随后同步到 Gitee Release |
+| `.github/workflows/desktop-release.yml` | `desktop-v<三位语义版本>` | tag 版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS`，随后同步到 Gitee Release |
+| `.github/workflows/mobile-release.yml` | `mobile-v<三位语义版本>` | tag 版本 == `pubspec.yaml` 的 `version` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze`，随后同步到 Gitee Release |
 | `.github/workflows/sync-gitee.yml` | 手动触发（`workflow_dispatch`） | GitHub Release 资产 SHA-256 校验 | 不重编：回填历史或最新 Release 到 Gitee，可指定逗号分隔的 tag 列表 |
 
 Gitee 侧只**搬运**而不重编：GitHub 那一条已经用固定密钥签好名并跑过

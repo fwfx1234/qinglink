@@ -1,8 +1,9 @@
 # QingLink 桌面端发布流水线
 #
-# 触发：推送 `desktop-v<版本>` 标签，例如 `desktop-v0.1.0+29`。
-# tag 是版本号的唯一真相源：CI 从 tag 解析构建号，经 QINGLINK_CI_BUILD_NUMBER
-# 注入构建，确保产物版本（文件属性与内嵌版本资源）与 tag 严格一致。
+# 触发：推送 `desktop-v<三位语义版本>` 标签，例如 `desktop-v1.0.1`。
+# tag 是版本号的唯一真相源：CI 校验它是三位语义版本且与 Cargo.toml 一致，
+# 再从语义版本派生单调递增的构建号（major*10000 + minor*100 + patch）经
+# QINGLINK_CI_BUILD_NUMBER 注入，确保产物版本与 tag 严格一致，用户可见版本始终三位。
 #
 # 产物：一个 GitHub Release，含两个 asset：
 #   QingLink.exe（桌面端本体，内含自更新执行器）
@@ -33,11 +34,13 @@ jobs:
         run: |
           $tag = '${{ github.ref_name }}'
           $version = $tag.Substring('desktop-v'.Length)
-          if ($version -notmatch '^(\d+\.\d+\.\d+)\+(\d+)$') {
-            throw "tag 格式错误：$tag，应为 desktop-v<语义版本>+<构建号>"
+          if ($version -notmatch '^(\d+\.\d+\.\d+)$') {
+            throw "tag 格式错误：$tag，应为 desktop-v<三位语义版本，如 desktop-v1.0.1>"
           }
-          $semver = $Matches[1]
-          $build = $Matches[2]
+          $semver = $version
+          $parts = $semver.Split('.') | ForEach-Object { [int]$_ }
+          # 从三位版本派生单调递增的构建号，供 Windows 文件属性第四段使用。
+          $build = $parts[0] * 10000 + $parts[1] * 100 + $parts[2]
           # 语义版本必须与 Cargo.toml 一致，否则 tag 与产物会脱节。
           $manifest = Get-Content Cargo.toml -Raw
           if ($manifest -notmatch '(?m)^version = "([^"]+)"') {
@@ -127,11 +130,14 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: QingLink 桌面端 ${{ steps.version.outputs.version }}
           body: |
-            桌面端版本 `${{ steps.version.outputs.version }}`（构建号 ${{ steps.version.outputs.build }}）。
+            桌面端版本 `${{ steps.version.outputs.version }}`。
 
             资产说明：
             - `QingLink.exe`：桌面端本体，自更新执行器已内置其中。
             - `SHA256SUMS`：统一校验清单（GNU sha256sum 行格式）。
+            - 国内下载慢时可用加速直链（仅转发同一文件，可用 SHA256SUMS 校验）：
+              - `https://gh-proxy.org/https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/QingLink.exe`
+              - `https://ghfast.top/https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/QingLink.exe`
 
             更新流程：手动下载并替换 QingLink.exe。服务身份重登记由新 exe 副本的
             `--self-update` 执行器完成，不再单独发布更新器 exe。

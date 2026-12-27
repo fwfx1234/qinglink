@@ -189,11 +189,13 @@ S8 是**手机端唯一的设置界面**，不再有第二处开关：
 
 更新来源是本项目的 GitHub Releases 与 Gitee Releases，只认 `mobile-v` 前缀的 tag：
 
-- tag 格式 `mobile-v<语义版本>+<构建号>`，例如 `mobile-v1.0.0+6`；语义版本部分
-  必须与 `pubspec.yaml` 的 `version` 前半段一致，CI 会校验，不一致直接失败。
-- 构建号参与版本比较：先比 `major.minor.patch`，相等再比 `+` 后的构建号。
-  只接受 tag 版本**严格新于**当前版本且带 APK 资产的正式 release（跳过 draft
-  和 prerelease）。
+- tag 格式 `mobile-v<三位语义版本>`，例如 `mobile-v1.0.1`；必须与 `pubspec.yaml`
+  的 `version` 一致，CI 会校验，不一致直接失败。历史 `mobile-v1.0.0+13` 这类带
+  构建号的 tag 仍被兼容。
+- 版本比较按 `major.minor.patch` 三段进行，相同再比历史 tag 的显式构建号。
+  Android versionCode 由 CI 从三位版本按 `major*10000 + minor*100 + patch` 派生，
+  客户端按同一公式校验下载包。只接受 tag 版本**严格新于**当前版本且带 APK
+  资产的正式 release（跳过 draft 和 prerelease）。
 - 两条渠道并发查询，各自失败互不影响：只有两条都失败才报错；版本不同取更高者，
   版本相同优先有可安装 APK 的那条，再优先 Gitee（国内速度）。下载与校验都回到
   产生该 release 的渠道，页面「渠道」一栏显示实际来源。
@@ -214,6 +216,10 @@ S8 是**手机端唯一的设置界面**，不再有第二处开关：
 - `AndroidManifest.xml` 声明 `REQUEST_INSTALL_PACKAGES`，Android 8+ 首次安装仍需用户在
   系统弹窗里允许「安装未知应用」；权限被拒时界面给出提示，不自动重试。
 - 下载不是自动安装：完成后停在「安装」按钮，由用户决定何时打断当前操作去安装。
+- 国内下载加速：发布流水线会把同名资产同步到 Gitee Release，客户端并发查两端，
+  版本相同优先 Gitee（下载与校验都回到命中该 release 的渠道）；Gitee 同步失败时
+  GitHub Release 正文也提供 `gh-proxy.org` / `ghfast.top` 加速直链，仅转发同一
+  APK 文件，下载后用 `.sha256` 清单校验即可。
 
 ### 发布签名
 

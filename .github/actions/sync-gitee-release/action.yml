@@ -119,21 +119,51 @@ runs:
 
         if [ -z "$RELEASE_ID" ]; then
           echo "=== 创建 Gitee Release $TAG ==="
-          jq -n \
-            --arg token "$GITEE_TOKEN" \
-            --arg tag "$TAG" \
-            --arg name "$NAME" \
-            --arg body "$BODY" \
-            --arg commit "${GITHUB_SHA:-master}" \
-            '{access_token: $token, tag_name: $tag, name: $name, body: $body,
-              prerelease: false, target_commitish: $commit}' > gitee-payload.json
-          curl -fsS $COMMON_CURL -X POST "$API/releases" \
-            -H 'Content-Type: application/json;charset=UTF-8' \
-            --data-binary @gitee-payload.json -o gitee-release.json
-          RELEASE_ID=$(jq -r '.id // empty' gitee-release.json)
+          # GitHub 的 commit SHA 可能尚未被 Gitee 镜像同步；带上 target_commitish
+          # 会触发 400（target_commitish 不存在）。先按 SHA 建，400 时退回不指定
+          # target_commitish，让 Gitee 用默认分支/已存在的 tag 建 Release。
+          build_payload() {
+            local commit="$1"
+            if [ -n "$commit" ]; then
+              jq -n \
+                --arg token "$GITEE_TOKEN" \
+                --arg tag "$TAG" \
+                --arg name "$NAME" \
+                --arg body "$BODY" \
+                --arg commit "$commit" \
+                '{access_token: $token, tag_name: $tag, name: $name, body: $body,
+                  prerelease: false, target_commitish: $commit}' > gitee-payload.json
+            else
+              jq -n \
+                --arg token "$GITEE_TOKEN" \
+                --arg tag "$TAG" \
+                --arg name "$NAME" \
+                --arg body "$BODY" \
+                '{access_token: $token, tag_name: $tag, name: $name, body: $body,
+                  prerelease: false}' > gitee-payload.json
+            fi
+          }
+          CODE=0
+          for COMMIT in "${GITHUB_SHA:-}" ""; do
+            build_payload "$COMMIT"
+            CODE=$(curl -sS $COMMON_CURL -X POST "$API/releases" \
+              -H 'Content-Type: application/json;charset=UTF-8' \
+              --data-binary @gitee-payload.json -o gitee-release.json \
+              -w '%{http_code}')
+            RELEASE_ID=$(jq -r '.id // empty' gitee-release.json 2>/dev/null || true)
+            if [ -n "$RELEASE_ID" ]; then
+              echo "创建成功（HTTP $CODE，target_commitish=${COMMIT:-省略}，ID $RELEASE_ID）"
+              break
+            fi
+            echo "创建请求 HTTP $CODE（target_commitish=${COMMIT:-省略}）" >&2
+            cat gitee-release.json >&2
+            if [ "$CODE" != "400" ] || [ -z "$COMMIT" ]; then
+              break
+            fi
+          done
           rm -f gitee-payload.json
           if [ -z "$RELEASE_ID" ]; then
-            echo "创建 Gitee Release 失败" >&2
+            echo "创建 Gitee Release 失败（HTTP $CODE）" >&2
             exit 1
           fi
         else
@@ -183,12 +213,15 @@ runs:
           # Gitee 会把 multipart filename 里的 '+' 解成空格，必须编码为 %2B，
           # 否则移动端 APK 与 .sha256 文件名会与客户端期望的精确名字不符。
           ENC_NAME=$(printf '%s' "$ASSET" | sed 's/+/%2B/g; s/ /%20/g')
-          curl -fsS $COMMON_CURL -X POST "$API/releases/$RELEASE_ID/attach_files" \
+          UPLOAD_CODE=$(curl -sS $COMMON_CURL -X POST "$API/releases/$RELEASE_ID/attach_files" \
             -F "access_token=$GITEE_TOKEN" \
             -F "file=@$FILE;filename=$ENC_NAME" -o gitee-upload.json \
-            -w "上传完成 $ASSET：HTTP %{http_code}，耗时 %{time_total}s，速度 %{speed_upload} B/s\n"
-          if jq -e 'has("error")' gitee-upload.json > /dev/null; then
-            echo "上传资产失败：$ASSET" >&2
+            -w "%{http_code}|%{time_total}|%{speed_upload}")
+          IFS='|' read -r UPLOAD_HTTP UPLOAD_TIME UPLOAD_SPEED <<< "$UPLOAD_CODE"
+          echo "上传完成 $ASSET：HTTP $UPLOAD_HTTP，耗时 ${UPLOAD_TIME}s，速度 ${UPLOAD_SPEED} B/s"
+          if [ "$UPLOAD_HTTP" != "200" ] && [ "$UPLOAD_HTTP" != "201" ] \
+              || jq -e 'has("error")' gitee-upload.json > /dev/null; then
+            echo "上传资产失败：$ASSET（HTTP $UPLOAD_HTTP）" >&2
             cat gitee-upload.json >&2
             exit 1
           fi

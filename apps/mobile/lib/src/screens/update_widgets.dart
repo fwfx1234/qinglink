@@ -259,8 +259,7 @@ class UpdateReleaseCard extends StatelessWidget {
             Divider(height: 1, color: palette.line),
             UpdateInfoRow(
               label: '已下载',
-              value: '${apk.versionName}+${apk.versionCode} · '
-                  '${_mb(state.apkBytes)} MB',
+              value: '${apk.versionName} · ${_mb(state.apkBytes)} MB',
               palette: palette,
             ),
             Divider(height: 1, color: palette.line),
