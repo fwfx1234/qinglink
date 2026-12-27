@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'src/providers/theme_provider.dart';
 import 'src/providers/update_provider.dart';
 import 'src/app/app_router.dart';
+import 'src/screens/release_watch/release_watch_bootstrap.dart';
 import 'src/theme/app_theme.dart';
 
 void main() {
@@ -22,7 +23,7 @@ void main() {
   runApp(
     UncontrolledProviderScope(
       container: container,
-      child: const QingLinkApp(),
+      child: const ReleaseWatchBootstrap(child: QingLinkApp()),
     ),
   );
   unawaited(

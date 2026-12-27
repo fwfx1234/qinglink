@@ -1,0 +1,174 @@
+/// 检查频率与国内网络加速通道设置弹层。
+library;
+
+import 'package:flutter/material.dart';
+
+import '../../models/release_watch.dart';
+import '../../theme/app_theme.dart';
+import '../../widgets/app_sheet.dart';
+import '../../widgets/app_ui.dart';
+
+/// 可选检查间隔（小时）。
+const releaseWatchIntervals = <int>[1, 6, 12, 24];
+
+/// 打开设置弹层；返回更新后的设置，取消返回 `null`。
+Future<ReleaseWatchSettings?> showReleaseWatchSettingsSheet(
+  BuildContext context, {
+  required ReleaseWatchSettings current,
+}) {
+  return showAppSheet<ReleaseWatchSettings>(
+    context,
+    builder: (_) => _ReleaseWatchSettingsSheet(initial: current),
+  );
+}
+
+class _ReleaseWatchSettingsSheet extends StatefulWidget {
+  const _ReleaseWatchSettingsSheet({required this.initial});
+
+  final ReleaseWatchSettings initial;
+
+  @override
+  State<_ReleaseWatchSettingsSheet> createState() =>
+      _ReleaseWatchSettingsSheetState();
+}
+
+class _ReleaseWatchSettingsSheetState
+    extends State<_ReleaseWatchSettingsSheet> {
+  late int _interval = widget.initial.intervalHours;
+  late ReleaseWatchChannel _channel = widget.initial.channel;
+  late String _customPrefix = widget.initial.customPrefix;
+  final _prefixController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _prefixController.text = _customPrefix;
+  }
+
+  @override
+  void dispose() {
+    _prefixController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return AppSheetBody(
+      scrollable: true,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SheetHeader(
+            title: '观察设置',
+            description: '自动检查频率与 GitHub 访问通道',
+          ),
+          Text(
+            '自动检查间隔',
+            style: AppText.cardTitle.copyWith(color: palette.textPrimary),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.sm,
+            children: [
+              for (final hours in releaseWatchIntervals)
+                ChoiceChip(
+                  label: Text('$hours 小时'),
+                  selected: _interval == hours,
+                  onSelected: (_) => setState(() => _interval = hours),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          Text(
+            '网络访问通道',
+            style: AppText.cardTitle.copyWith(color: palette.textPrimary),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          for (final channel in ReleaseWatchChannel.values)
+            _ChannelOption(
+              channel: channel,
+              selected: _channel == channel,
+              onTap: () => setState(() => _channel = channel),
+            ),
+          if (_channel == ReleaseWatchChannel.custom) ...[
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: _prefixController,
+              keyboardType: TextInputType.url,
+              onChanged: (value) => _customPrefix = value.trim(),
+              decoration: const InputDecoration(
+                hintText: 'https://gh-proxy.org/',
+                prefixIcon: Icon(Icons.dns_outlined, size: 20),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              '填加速域名前缀，或直接填代理后的 api.github.com 地址',
+              style: AppText.meta.copyWith(color: palette.textMuted),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            '「自动」会并发尝试直连与 gh-proxy / v6.gh-proxy 国内加速节点，'
+            '谁快用谁并记住成功线路；全部失败时回退到 Releases Atom。'
+            '仅请求公开仓库的 Release 信息，不发送任何账号凭据。',
+            style: AppText.meta.copyWith(color: palette.textSubtle),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          PrimaryButton(
+            label: '保存设置',
+            icon: Icons.check_rounded,
+            expand: true,
+            onPressed: _save,
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _save() {
+    final prefix = _channel == ReleaseWatchChannel.custom ? _customPrefix : '';
+    Navigator.of(context).pop(
+      widget.initial.copyWith(
+        intervalHours: _interval,
+        channel: _channel,
+        customPrefix: prefix,
+      ),
+    );
+  }
+}
+
+class _ChannelOption extends StatelessWidget {
+  const _ChannelOption({
+    required this.channel,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final ReleaseWatchChannel channel;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return SheetOption(
+      title: channel.label,
+      subtitle: switch (channel) {
+        ReleaseWatchChannel.auto => '自动择优，国内推荐',
+        ReleaseWatchChannel.direct => '仅访问 api.github.com',
+        ReleaseWatchChannel.proxy => 'gh-proxy 加速节点',
+        ReleaseWatchChannel.atom => 'releases.atom 订阅源',
+        ReleaseWatchChannel.custom => '自建反代或自有加速域名',
+      },
+      trailing: Icon(
+        selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
+        size: 20,
+        color: selected ? palette.brand : palette.textSubtle,
+      ),
+      onTap: onTap,
+    );
+  }
+}

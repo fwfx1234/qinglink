@@ -281,6 +281,33 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
 `providers/update_provider.dart`（双渠道并发查询与择优、状态机、下载自检与安装动作）、
 `services/apk_installer.dart`（原生安装通道的 Dart 封装）。
 
+## Release 观察
+
+「更多」→「Release 观察」（路由 `AppRoutes.releaseWatch`）用于关注任意公开 GitHub 仓库的
+新版本，与本应用自身的「检查更新」是两套独立功能，未配对电脑时也能使用。
+
+- 添加方式：粘贴仓库主页、`/releases`、`/releases/tag/...`、`releases.atom` 链接，
+  或直接填 `owner/repo`；解析出 `owner/repo` 后立即抓取当前最新版本作为基线。
+- 本地存储：观察列表、上次看到的 `tag / 标题 / 发布时间 / 更新日志 / 发布页`、
+  未读更新、检查间隔与加速通道全部以 JSON 存在 `SharedPreferences`
+  （键 `github_release_watch_v1`），不写安全存储、不依赖 PC。
+- 更新判定：首次采样只建基线、不报「有新版本」；之后按发布时间晚于基线且 `tag` 不同
+  判定新 Release，合并去重后按时间倒序展示更新日志。打开日志弹层并关闭即清除未读角标，
+  「更多」页入口会显示未读条数。
+- 自动检查：应用启动 5 秒后、每次从后台恢复（`ReleaseWatchBootstrap`）以及前台每 15 分钟
+  轮询判定一次，默认每 6 小时检查（可在 1 / 6 / 12 / 24 小时之间调整）；页面支持下拉刷新
+  和单仓「立即检查」。应用完全退出后没有系统级后台定时任务，不承诺离线推送。
+- 国内网络加速：默认「自动」通道首轮并发请求直连 `api.github.com`、以及
+  `gh-proxy.org` / `v6.gh-proxy.org` 的 API 加速地址，谁先成功用谁并记住该线路供下次优先；
+  首轮全失败再回退到 `github.com/.../releases.atom` 及其加速地址。也支持手动选择
+  「直连」「国内加速代理」「Releases Atom」或填自定义镜像前缀（自建反代 / 其它加速域名）。
+  所有通道只读取公开 Release 元信息，不发送账号凭据；失败原因按通道汇总展示在卡片上。
+- 相关实现：`models/release_watch.dart`（设置、观察项与 Release 模型）、
+  `services/github_release_parser.dart`（链接规范化、JSON 与 Atom 解析、HTML 正文转纯文本）、
+  `data/repositories/github_release_repository.dart`（多通道竞速与回退）、
+  `providers/release_watch_provider.dart`（持久化、更新判定与定时检查）、
+  `screens/release_watch/*`（页面、添加/日志/设置弹层与生命周期触发）。
+
 ## 进程页图标
 
 进程页（`lib/src/screens/processes_tab.dart`）的图标**按行懒取**，不随进程列表返回：

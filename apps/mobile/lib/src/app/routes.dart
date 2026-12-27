@@ -16,6 +16,7 @@ import '../screens/ir/tv_remote_screen.dart';
 import '../screens/ir/ir_command_screen.dart';
 import '../screens/ir/ir_macro_screen.dart';
 import '../screens/ir/ir_remote_manage_screen.dart';
+import '../screens/release_watch/release_watch_screen.dart';
 import '../providers/auth_provider.dart';
 import '../models/auth.dart';
 
@@ -35,6 +36,7 @@ abstract final class AppRoutes {
   static const irCommand = '/ir/command';
   static const irMacro = '/ir/macro';
   static const irManage = '/ir/manage';
+  static const releaseWatch = '/release-watch';
 }
 
 GoRouter buildAppRouter(Ref ref) => GoRouter(
@@ -54,6 +56,7 @@ GoRouter buildAppRouter(Ref ref) => GoRouter(
       AppRoutes.irMacro,
       AppRoutes.irManage,
       AppRoutes.diagnose,
+      AppRoutes.releaseWatch,
     };
     if (!offlineAllowed.contains(state.uri.path) && !authenticated) {
       return AppRoutes.home;
@@ -139,6 +142,11 @@ GoRouter buildAppRouter(Ref ref) => GoRouter(
       path: AppRoutes.irManage,
       name: 'ir-manage',
       builder: (_, _) => const IrRemoteManageScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.releaseWatch,
+      name: 'release-watch',
+      builder: (_, _) => const ReleaseWatchScreen(),
     ),
   ],
 );
