@@ -33,6 +33,7 @@ class UpdateState {
     this.phase = UpdatePhase.idle,
     this.currentVersion = '',
     this.release,
+    this.mirrorRelease,
     this.progress = 0,
     this.downloadedBytes = 0,
     this.totalBytes = 0,
@@ -45,6 +46,9 @@ class UpdateState {
   final UpdatePhase phase;
   final String currentVersion;
   final ReleaseInfo? release;
+
+  /// 与 GitHub 主仓库版本号完全一致的可选加速镜像（仅 Gitee）。
+  final ReleaseInfo? mirrorRelease;
   final int progress;
   final int downloadedBytes;
   final int totalBytes;
@@ -76,6 +80,8 @@ class UpdateState {
     String? currentVersion,
     ReleaseInfo? release,
     bool clearRelease = false,
+    ReleaseInfo? mirrorRelease,
+    bool clearMirror = false,
     int? progress,
     int? downloadedBytes,
     int? totalBytes,
@@ -90,6 +96,7 @@ class UpdateState {
       phase: phase ?? this.phase,
       currentVersion: currentVersion ?? this.currentVersion,
       release: clearRelease ? null : (release ?? this.release),
+      mirrorRelease: clearMirror ? null : (mirrorRelease ?? this.mirrorRelease),
       progress: progress ?? this.progress,
       downloadedBytes: downloadedBytes ?? this.downloadedBytes,
       totalBytes: totalBytes ?? this.totalBytes,
@@ -101,11 +108,12 @@ class UpdateState {
   }
 }
 
-/// 更新渠道列表。GitHub 与 Gitee 发布同一批资产，任一渠道失败不影响另一条；
-/// 选版规则见 [UpdateNotifier._pickRelease]。
+/// 更新数据源：GitHub 是版本唯一真相源（按通道偏好加速访问），
+/// Gitee 仅作同版本加速镜像，由 [UpdateNotifier._findMatchingMirror] 校验后启用。
 final updateRepositoriesProvider = Provider<List<UpdateRepository>>((ref) {
+  final settings = ref.watch(updateAccelSettingsProvider);
   return [
-    UpdateRepository(channel: UpdateChannel.github),
+    UpdateRepository(channel: UpdateChannel.github, settings: settings),
     UpdateRepository(
       apiUrl: giteeReleaseApiUrl,
       channel: UpdateChannel.gitee,
@@ -114,19 +122,10 @@ final updateRepositoriesProvider = Provider<List<UpdateRepository>>((ref) {
   ];
 });
 
-/// 主渠道仓库，保留给只查单一渠道的调用方与测试替换。
+/// 主仓库（GitHub），保留给只查单一渠道的调用方与测试替换。
 final updateRepositoryProvider = Provider<UpdateRepository>((ref) {
   return ref.watch(updateRepositoriesProvider).first;
 });
-
-/// 单个渠道的查询结果；错误与 release 互斥，便于汇总。
-class _ChannelResult {
-  const _ChannelResult(this.repo, this.release, this.error);
-
-  final UpdateRepository repo;
-  final ReleaseInfo? release;
-  final String? error;
-}
 
 /// 原生安装通道 provider，便于测试替换。
 final apkInstallerProvider = Provider<ApkInstaller>((ref) => const ApkInstaller());
@@ -141,11 +140,10 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
 
   List<UpdateRepository> get _repos => ref.read(updateRepositoriesProvider);
 
-  /// 下载与校验必须回到产生这条 release 的渠道：两处资产同名但 URL 不同。
-  UpdateRepository _repositoryFor(ReleaseInfo release) => _repos.firstWhere(
-        (repo) => repo.channel == release.channel,
-        orElse: () => _repos.first,
-      );
+  /// 版本与校验以 GitHub 主仓库为准；URL 可由加速候选重写。
+  UpdateRepository get _primaryRepo => _repos.first;
+
+  UpdateRepository get _mirrorRepo => _repos.last;
 
   ApkInstaller get _installer => ref.read(apkInstallerProvider);
 
@@ -158,62 +156,40 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     final version = await ref.read(appVersionProvider.future);
     // 首帧就自动检查时 build() 可能还没完成；先拿到初始状态再改，否则 _set 会空转。
     final current = await _ensureState(version.displayVersion);
-    _set((s) => s.copyWith(phase: UpdatePhase.checking, clearError: true));
+    _set((s) => s.copyWith(
+          phase: UpdatePhase.checking,
+          clearError: true,
+          clearRelease: true,
+          clearMirror: true,
+        ));
     try {
-      // 并发查两条渠道：GitHub 在部分网络下要等满超时，串行会把检查拖成两倍。
-      // 单条渠道失败只记原因；另一条成功就照常更新，不让网络抖动挡住升级。
-      final results = await Future.wait<_ChannelResult>(
-        _repos.map(
-          (repo) => repo.check(current.currentVersion).then(
-                (release) => _ChannelResult(repo, release, null),
-                onError: (Object error, StackTrace _) =>
-                    _ChannelResult(repo, null, '$error'),
-              ),
-        ),
-      );
-      final candidates = <UpdateRepository, ReleaseInfo>{
-        for (final result in results)
-          if (result.release != null) result.repo: result.release!,
-      };
-      final failures = [
-        for (final result in results)
-          if (result.error != null)
-            '${result.repo.channel.label}：${result.error}',
-      ];
-      if (candidates.isEmpty && failures.isNotEmpty) {
-        throw failures.join('；');
-      }
-      final release =
-          candidates.isEmpty ? null : _pickRelease(candidates);
+      // 版本真相源只有 GitHub 主仓库；API 请求已按通道偏好走加速线路。
+      final release = await _primaryRepo.check(current.currentVersion);
       if (release == null) {
-        _set((s) => s.copyWith(phase: UpdatePhase.upToDate, clearRelease: true));
-      } else {
-        _set((s) => s.copyWith(phase: UpdatePhase.available, release: release));
-        // iOS 没有 APK 资产，download() 会直接跳过，保留提示与发布页按钮。
-        await download();
+        _set((s) => s.copyWith(phase: UpdatePhase.upToDate));
+        return;
       }
+      final mirror = await _findMatchingMirror(release);
+      _set((s) => s.copyWith(
+            phase: UpdatePhase.available,
+            release: release,
+            mirrorRelease: mirror,
+          ));
+      // iOS 没有 APK 资产，download() 会直接跳过，保留提示与发布页按钮。
+      await download();
     } catch (error) {
       _set((s) => s.copyWith(phase: UpdatePhase.error, error: '$error'));
     }
   }
 
-  /// 多渠道择优：版本高者优先；版本相同则能应用内安装的优先，最后偏好 Gitee
-  /// （国内下载更快）。这样两边发布进度不一致也不会退回到旧包。
-  static ReleaseInfo _pickRelease(
-    Map<UpdateRepository, ReleaseInfo> candidates,
-  ) {
-    final entries = candidates.entries.toList();
-    entries.sort((a, b) {
-      final byVersion = ParsedVersion.parse(b.value.version)
-          .compareTo(ParsedVersion.parse(a.value.version));
-      if (byVersion != 0) return byVersion;
-      final byInstallable =
-          (b.value.hasApk ? 1 : 0) - (a.value.hasApk ? 1 : 0);
-      if (byInstallable != 0) return byInstallable;
-      if (a.key.channel == b.key.channel) return 0;
-      return a.key.channel == UpdateChannel.gitee ? -1 : 1;
-    });
-    return entries.first.value;
+  /// 查询 Gitee 同版本镜像；网络异常或版本号不一致一律返回 `null`。
+  Future<ReleaseInfo?> _findMatchingMirror(ReleaseInfo primary) async {
+    if (!Platform.isAndroid || !primary.hasApk) return null;
+    try {
+      return await _mirrorRepo.findMatchingMirror(primary.tag, primary.version);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// 下载 APK 并校验。非 Android（如 iOS）不下载安装包，只保留发布页入口。
@@ -237,10 +213,19 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     }
     if (state0!.phase == UpdatePhase.downloading) return;
     final settings = ref.read(updateAccelSettingsProvider);
-    // 清单与 APK 按同一顺序生成候选线路：Gitee 保持原样，GitHub 可按偏好走
-    // 代理 / 自定义镜像，首条失败时自动回退下一条。
+    // 清单与 APK 按同一顺序生成候选线路：默认 gh-proxy 优先，失败依次回退。
+    // Gitee 仅作为版本一致时的镜像加速备选插在首条之后。
     final sumsUrls = GithubAccel.candidates(release.checksumUrl, settings);
     final apkUrls = GithubAccel.candidates(release.apkUrl, settings);
+    final mirror = state0.mirrorRelease;
+    if (mirror != null &&
+        mirror.hasApk &&
+        ParsedVersion.parse(mirror.version)
+                .compareTo(ParsedVersion.parse(release.version)) ==
+            0) {
+      sumsUrls.insert(1, mirror.checksumUrl);
+      apkUrls.insert(1, mirror.apkUrl);
+    }
     final attempts = sumsUrls.length > apkUrls.length
         ? sumsUrls.length
         : apkUrls.length;
@@ -276,7 +261,7 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     String sumsUrl,
     String apkUrl,
   ) async {
-    final repo = _repositoryFor(release);
+    final repo = _primaryRepo;
     final sums = await repo.fetchChecksums(sumsUrl);
     final expected = sums[release.apkName.toLowerCase()] ??
         (throw '校验清单缺少 APK 条目：${release.apkName}');
@@ -320,7 +305,7 @@ class UpdateNotifier extends AsyncNotifier<UpdateState> {
     if (release.apkSize > 0 && length != release.apkSize) {
       throw '安装包没有下载完整（${_mb(length)} / ${_mb(release.apkSize)} MB），请重新下载';
     }
-    await _repositoryFor(release).verifyChecksum(file, expectedSha256);
+    await _primaryRepo.verifyChecksum(file, expectedSha256);
 
     final identity = await _installer.inspect(file.path);
     if (identity == null) {

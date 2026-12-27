@@ -128,11 +128,11 @@ class _ReleaseWatchSettingsSheetState
           ],
           const SizedBox(height: AppSpacing.md),
           Text(
-            '「自动」会并发尝试直连与 gh-proxy / v6.gh-proxy 国内加速节点，'
-            '谁快用谁并记住成功线路；全部失败时回退到 Releases Atom。'
-            '版本更新监控、检查更新与 APK 下载共用这里的通道选择：'
-            '下载会按所选线路依次尝试并回退，校验清单与 APK 始终来自同一线路，'
-            '下载后仍逐项核对哈希与签名。仅请求公开信息，不发送账号凭据。',
+            '「国内加速代理」是默认通道，优先通过 gh-proxy.org 访问 GitHub API 与发布资产，'
+            '失败时依次回退备用节点与直连。版本更新监控、检查更新与 APK 下载共用这里的'
+            '通道选择；Gitee 仅作为同版本加速镜像（版本号必须与 GitHub 主仓库一致才启用），'
+            '不参与版本判定。下载按所选线路依次尝试并回退，校验清单与 APK 始终来自同一'
+            '线路，下载后仍逐项核对哈希与签名。仅请求公开信息，不发送账号凭据。',
             style: AppText.meta.copyWith(color: palette.textSubtle),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -176,9 +176,9 @@ class _ChannelOption extends StatelessWidget {
     return SheetOption(
       title: channel.label,
       subtitle: switch (channel) {
-        ReleaseWatchChannel.auto => '自动择优，国内推荐',
+        ReleaseWatchChannel.auto => 'gh-proxy 优先，失败回退备用节点与直连',
         ReleaseWatchChannel.direct => '仅访问 api.github.com',
-        ReleaseWatchChannel.proxy => 'gh-proxy 加速节点',
+        ReleaseWatchChannel.proxy => 'gh-proxy 加速节点（默认）',
         ReleaseWatchChannel.atom => 'releases.atom 订阅源',
         ReleaseWatchChannel.custom => '自建反代或自有加速域名',
       },

@@ -5,8 +5,8 @@
 /// tag：三段语义版本优先比较，相同再比显式构建号，与桌面端比较语义一致。
 library;
 
-/// 更新渠道。两端发布同一批资产，客户端按同一套规则同时查询，任一渠道不可用时
-/// 另一条仍能完成更新；版本相同的 release 优先选可下载的，再优先国内可达的 Gitee。
+/// 更新渠道。GitHub 主仓库是版本唯一真相源；Gitee 仅作同版本加速镜像，
+/// 只有版本号与主仓库完全一致时才用于下载加速，不参与版本判定。
 enum UpdateChannel {
   github('GitHub'),
   gitee('Gitee');
@@ -72,7 +72,7 @@ class ReleaseInfo {
   /// 去掉前缀的版本号，例如 `1.0.0+3`。
   final String version;
 
-  /// 这条 release 来自哪个渠道，下载与校验必须回到同一个渠道取。
+  /// 这条 release 的来源渠道；版本判定始终以 GitHub 主仓库为准。
   final UpdateChannel channel;
 
   /// release 页面地址（iOS 与手动下载用）。

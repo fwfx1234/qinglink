@@ -1,7 +1,7 @@
 /// GitHub Release 读取仓储：多通道并行竞速与国内加速回退。
 ///
-/// 默认策略不是「只连 api.github.com」，而是同时尝试直连与内置加速代理，
-/// 谁先成功用谁，并记住成功的通道供下次优先使用。全部失败才向界面报错。
+/// 默认走 gh-proxy 国内加速通道（含备用加速节点），失败时再回退 Atom 与直连，
+/// 并记住成功的通道供下次优先使用。全部失败才向界面报错。
 /// 所有通道只请求公开仓库的 Release 数据，不发送任何凭据。
 library;
 
@@ -106,7 +106,13 @@ class GithubReleaseRepository {
 
     return switch (settings.channel) {
       ReleaseWatchChannel.direct => [direct, directAtom],
-      ReleaseWatchChannel.proxy => [proxy, proxyCn, proxyAtom],
+      ReleaseWatchChannel.proxy => [
+          proxy,
+          proxyCn,
+          proxyAtom,
+          directAtom,
+          direct,
+        ],
       ReleaseWatchChannel.atom => [directAtom, proxyAtom],
       ReleaseWatchChannel.custom => custom == null ? [] : [custom],
       ReleaseWatchChannel.auto => _autoChannels(

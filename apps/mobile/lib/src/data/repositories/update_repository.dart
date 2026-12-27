@@ -13,7 +13,9 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import '../../models/release_watch.dart';
 import '../../models/update_info.dart';
+import '../../services/github_accel.dart';
 
 /// 默认 GitHub Releases API 地址。
 const githubReleaseApiUrl =
@@ -36,6 +38,7 @@ class UpdateRepository {
     this.apiUrl = githubReleaseApiUrl,
     this.channel = UpdateChannel.github,
     this.releasePageBase = 'https://github.com/fwfx1234/qinglink/releases/tag',
+    this.settings = const ReleaseWatchSettings(),
   }) : _client = client ?? http.Client();
 
   static const _tagPrefix = 'mobile-v';
@@ -52,15 +55,15 @@ class UpdateRepository {
   /// 发布页地址前缀，用于 API 没给 `html_url` 时兜底。
   final String releasePageBase;
 
+  /// 访问通道偏好；GitHub 的 API 与资产都按此生成加速候选，Gitee 保持原样。
+  final ReleaseWatchSettings settings;
+
   /// 检查是否有比 [currentVersion] 更新的移动端 release。
+  ///
+  /// GitHub 主仓库按 [settings] 的加速通道依次请求（默认 gh-proxy），
+  /// 避免国内直连 `api.github.com` 超时；Gitee 镜像仅用于同版本资产加速。
   Future<ReleaseInfo?> check(String currentVersion) async {
-    final response = await _client
-        .get(Uri.parse(apiUrl), headers: const {'User-Agent': 'QingLink-Mobile'})
-        .timeout(const Duration(seconds: 20));
-    if (response.statusCode != 200) {
-      throw _httpFailure('检查更新失败', response.statusCode);
-    }
-    final releases = _decodeList(response.body);
+    final releases = _decodeList(await _fetchReleasesJson());
     final current = ParsedVersion.parse(currentVersion);
     ReleaseInfo? newest;
 
@@ -86,6 +89,63 @@ class UpdateRepository {
       }
     }
     return newest;
+  }
+
+  /// 按 [settings] 的加速候选依次请求 Releases API；首个返回 200 的线路生效。
+  Future<String> _fetchReleasesJson() async {
+    final candidates = GithubAccel.candidates(apiUrl, settings);
+    if (candidates.isEmpty) throw '检查更新失败：未配置可用网络通道';
+    final errors = <String>[];
+    for (final url in candidates) {
+      try {
+        final response = await _client
+            .get(Uri.parse(url), headers: const {'User-Agent': 'QingLink-Mobile'})
+            .timeout(const Duration(seconds: 12));
+        if (response.statusCode == 200) {
+          try {
+            return utf8.decode(response.bodyBytes);
+          } on FormatException {
+            return response.body;
+          }
+        }
+        errors.add(_httpFailure('检查更新失败', response.statusCode));
+      } catch (error) {
+        final text = error.toString().toLowerCase();
+        errors.add(text.contains('timeout')
+            ? '连接超时'
+            : (text.contains('socketexception') || text.contains('network')
+                ? '网络不可达'
+                : '$error'));
+      }
+    }
+    throw errors.isEmpty
+        ? '检查更新失败：所有线路均不可用'
+        : errors.take(3).join('；');
+  }
+
+  /// 仅当镜像存在与 GitHub 主仓库 [tag] / [version] 完全一致的 release 时返回。
+  ///
+  /// Gitee 只是加速渠道，不能决定版本；版本号不一致时一律返回 `null`。
+  Future<ReleaseInfo?> findMatchingMirror(String tag, String version) async {
+    final releases = _decodeList(await _fetchReleasesJson());
+    final expected = ParsedVersion.parse(version);
+    for (final item in releases) {
+      final map = item as Map<String, dynamic>?;
+      if (map == null || map['draft'] == true || map['prerelease'] == true) {
+        continue;
+      }
+      if ((map['tag_name'] as String? ?? '') != tag) continue;
+      final candidateVersion = tag.startsWith(_tagPrefix)
+          ? tag.substring(_tagPrefix.length)
+          : tag;
+      if (candidateVersion.isEmpty ||
+          ParsedVersion.parse(candidateVersion).compareTo(expected) != 0) {
+        continue;
+      }
+      final info = _toReleaseInfo(map, tag, candidateVersion);
+      if (info != null && info.hasApk) return info;
+    }
+    return null;
   }
 
   /// 下载 APK 到 [destination]，逐块回报进度（已下载字节 / 总字节，总数未知为 0）。

@@ -6,10 +6,10 @@ library;
 
 /// 网络通道选择策略。
 ///
-/// 国内直连 `api.github.com` 经常超时，默认「自动」会优先复用上次成功的通道，
-/// 并在失败时回退到内置加速代理或 Atom 订阅源。
+/// 国内直连 `api.github.com` 经常超时，默认走 gh-proxy 国内加速通道；
+/// 失败时依次回退备用加速节点、Atom 与直连。其它策略供手动切换。
 enum ReleaseWatchChannel {
-  auto('自动（含国内加速）', 6),
+  auto('自动择优', 6),
   direct('直连 GitHub', 6),
   proxy('国内加速代理', 6),
   atom('Releases Atom', 6),
@@ -24,11 +24,11 @@ enum ReleaseWatchChannel {
   final int defaultIntervalHours;
 }
 
-/// Release 观察的全局设置。
+/// 版本更新监控与下载加速的全局设置。
 class ReleaseWatchSettings {
   const ReleaseWatchSettings({
     this.intervalHours = 6,
-    this.channel = ReleaseWatchChannel.auto,
+    this.channel = ReleaseWatchChannel.proxy,
     this.customPrefix = '',
     this.lastSuccessChannel = '',
   });
@@ -77,7 +77,7 @@ class ReleaseWatchSettings {
     final hours = (json['intervalHours'] as num?)?.toInt() ?? 6;
     return ReleaseWatchSettings(
       intervalHours: hours < 1 || hours > 72 ? 6 : hours,
-      channel: channel ?? ReleaseWatchChannel.auto,
+      channel: channel ?? ReleaseWatchChannel.proxy,
       customPrefix: json['customPrefix'] as String? ?? '',
       lastSuccessChannel: json['lastSuccessChannel'] as String? ?? '',
     );

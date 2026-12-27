@@ -119,8 +119,9 @@ class UpdateScreen extends ConsumerWidget {
       ),
       const SizedBox(height: AppSpacing.md),
       Text(
-        '更新包来自本项目的 GitHub 或 Gitee Release，页面会标明实际渠道。'
-        '国内网络可在「下载加速设置」里选择代理或自定义镜像，失败自动回退。'
+        '版本以本项目的 GitHub Release 为准，检查更新与下载默认走 gh-proxy 国内加速；'
+        'Gitee 仅在镜像版本号与主仓库完全一致时作为加速渠道。'
+        '可在「下载加速设置」里改用自定义镜像或直连，失败自动回退。'
         '下载完成后会依次核对字节数、SHA256、包名、版本号与签名指纹，'
         '任一项不符都不会进入安装环节。',
         style: AppText.meta.copyWith(color: palette.textSubtle),
