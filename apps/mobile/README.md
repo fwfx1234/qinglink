@@ -310,16 +310,11 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
   未读更新、检查间隔与加速通道全部以 JSON 存在 `SharedPreferences`
   （键 `github_release_watch_v1`），不写安全存储、不依赖 PC。每个仓库各自记录
   `lastCheckedAt / lastSuccessAt`，在列表项里直接展示「上次检查」时间与来源通道。
-- 列表项：项目图标使用 GitHub 公开的仓库所有者头像（`github.com/<owner>.png`，
-  先走 `gh-proxy.org` 加速、失败回退直连，两条线路都失败就隐藏、不放无意义占位）；
+- 列表项：只展示仓库名、版本摘要与检查时间，不请求或展示项目图标；
   统一历史记录面板已移除，检查时间只随各自条目展示。
 - 更新日志渲染：Release 正文按 Markdown 渲染（`flutter_markdown`，标题、列表、
   链接、代码块与表格），Atom 兜底通道的 HTML 正文会先转成基础 Markdown；点击正文
-  链接用系统浏览器打开。
-- 英文更新日志翻译：正文以英文为主时显示「翻译为中文」按钮，按需调用 MyMemory
-  免费接口（免 API Key，匿名约 5000 字符/天、单次请求 ≤ 500 字节，按行分段并保留
-  Markdown 前缀），首次调用前提示会把正文发给第三方服务；额度用尽或不可用时保持
-  原文并提示失败原因。中文正文不显示翻译按钮。
+  链接用系统浏览器打开，不提供翻译功能。
 - 更新判定：首次采样只建基线、不报「有新版本」；之后按发布时间晚于基线且 `tag` 不同
   判定新 Release，合并去重后按时间倒序展示更新日志。打开日志弹层并关闭即清除未读角标，
   「更多」页入口会显示未读条数。
@@ -339,7 +334,6 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
   与 APK / 校验清单下载（见上文「国内下载与检查加速」）。
 - 相关实现：`models/release_watch.dart`（设置、观察项与 Release 模型）、
   `services/github_release_parser.dart`（链接规范化、JSON 与 Atom 解析、HTML 正文转 Markdown）、
-  `services/release_translator.dart`（MyMemory 免费翻译）、
   `data/repositories/github_release_repository.dart`（多通道竞速与回退）、
   `providers/release_watch_provider.dart`（持久化、更新判定、定时检查与单仓检查时间）、
   `screens/release_watch/*`（页面、添加/日志/设置弹层、时间格式化与生命周期触发）。

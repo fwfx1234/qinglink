@@ -1,7 +1,7 @@
 /// 单个被观察仓库的列表卡片。
 ///
 /// 只负责展示与回调，状态写入全部由 `release_watch_screen.dart` 统一调度。
-/// 图标使用 GitHub 公开的仓库所有者头像；拿不到就不显示图标，不放无意义的占位。
+/// 不请求或展示项目图标。
 library;
 
 import 'package:flutter/material.dart';
@@ -11,7 +11,7 @@ import '../../theme/app_theme.dart';
 import '../../widgets/app_ui.dart';
 import 'release_watch_format.dart';
 
-/// 观察项卡片：项目头像、版本摘要、上次检查时间、更新徽标与快捷动作。
+/// 观察项卡片：版本摘要、上次检查时间、更新徽标与快捷动作。
 class ReleaseWatchTile extends StatelessWidget {
   const ReleaseWatchTile({
     super.key,
@@ -43,7 +43,6 @@ class ReleaseWatchTile extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _RepoAvatar(owner: repo.owner),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -151,73 +150,6 @@ class ReleaseWatchTile extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// 仓库所有者的 GitHub 公开头像：先走国内加速代理，失败再直连，最终失败则隐藏。
-class _RepoAvatar extends StatefulWidget {
-  const _RepoAvatar({required this.owner});
-
-  final String owner;
-
-  @override
-  State<_RepoAvatar> createState() => _RepoAvatarState();
-}
-
-class _RepoAvatarState extends State<_RepoAvatar> {
-  static const _size = 40.0;
-
-  /// `false` 表示当前尝试加速代理地址，`true` 表示直连。
-  bool _direct = false;
-
-  /// 两条线路都失败后不再占位，避免展示无意义的默认图标。
-  bool _visible = true;
-
-  String get _url => _direct
-      ? 'https://github.com/${widget.owner}.png?size=120'
-      : 'https://gh-proxy.org/https://github.com/${widget.owner}.png?size=120';
-
-  @override
-  void didUpdateWidget(covariant _RepoAvatar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.owner != widget.owner) {
-      _direct = false;
-      _visible = true;
-    }
-  }
-
-  void _fallback() {
-    if (!mounted) return;
-    if (_direct) {
-      setState(() => _visible = false);
-    } else {
-      setState(() => _direct = true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_visible) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(right: AppSpacing.md),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        child: Image.network(
-          _url,
-          width: _size,
-          height: _size,
-          fit: BoxFit.cover,
-          cacheWidth: 120,
-          loadingBuilder: (context, child, progress) =>
-              progress == null ? child : const SizedBox(width: _size, height: _size),
-          errorBuilder: (_, _, _) {
-            // 不在 build 期间直接 setState：挪到帧后切换线路或隐藏。
-            WidgetsBinding.instance.addPostFrameCallback((_) => _fallback());
-            return const SizedBox(width: _size, height: _size);
-          },
-        ),
       ),
     );
   }
