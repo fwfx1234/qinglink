@@ -44,15 +44,15 @@ jobs:
         run: |
           TAG="${{ github.ref_name }}"
           VERSION="${TAG#mobile-v}"
-          # BASH_REMATCH 只在 =~ 匹配成功的分支内可靠取值，不能用 ! 取反后再读。
-          if [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            MAJOR=$((10#${BASH_REMATCH[1]}))
-            MINOR=$((10#${BASH_REMATCH[2]}))
-            PATCH=$((10#${BASH_REMATCH[3]}))
-          else
-            echo "tag 格式错误：$TAG，应为 mobile-v<三位语义版本，如 mobile-v1.0.1>" >&2
+          # 不用 BASH_REMATCH：runner 的 bash 包装会让捕获组失效，改用 grep 校验 + IFS 拆分。
+          if ! printf '%s' "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "tag 格式错误：$TAG，应为 mobile-v<三位语义版本，如 mobile-v1.0.2>" >&2
             exit 1
           fi
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+          MAJOR=$((10#$MAJOR))
+          MINOR=$((10#$MINOR))
+          PATCH=$((10#$PATCH))
           SEMVER="$VERSION"
           # Android versionCode 必须是递增整数；与 update_provider.dart 的
           # _expectedVersionCode 保持一致，旧客户端也能正确校验新包。
