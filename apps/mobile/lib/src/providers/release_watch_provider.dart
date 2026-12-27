@@ -1,7 +1,7 @@
 /// GitHub Release 观察的状态管理与本地持久化。
 ///
-/// 订阅列表、上次看到的版本与未读更新日志统一写进 `SharedPreferences`，
-/// 不依赖 PC 配对；自动检查在应用启动、页面恢复以及前台定时触发，
+/// 订阅列表、上次看到的版本、未读更新日志与每次检查的时间/结果统一写进
+/// `SharedPreferences`，不依赖 PC 配对；自动检查在应用启动、页面恢复以及前台定时触发，
 /// 真正把「有更新」留到用户点开日志后才清除。
 library;
 
@@ -25,6 +25,7 @@ class ReleaseWatchState {
     this.settings = const ReleaseWatchSettings(),
     this.checking = false,
     this.lastGlobalCheckAt = '',
+    this.checkHistory = const [],
   });
 
   final List<WatchedRepo> watches;
@@ -32,23 +33,32 @@ class ReleaseWatchState {
   final bool checking;
   final String lastGlobalCheckAt;
 
+  /// 每次检查的时间与结果摘要，按时间倒序；含自动、下拉刷新与手动检查。
+  final List<WatchCheckRecord> checkHistory;
+
   /// 所有观察项尚未查看的更新总数。
   int get unreadCount => watches.fold<int>(
         0,
         (sum, repo) => sum + repo.unreadReleases.length,
       );
 
+  /// 最近一次检查时间；没有记录时退回旧字段。
+  String get lastCheckAt =>
+      checkHistory.isNotEmpty ? checkHistory.first.at : lastGlobalCheckAt;
+
   ReleaseWatchState copyWith({
     List<WatchedRepo>? watches,
     ReleaseWatchSettings? settings,
     bool? checking,
     String? lastGlobalCheckAt,
+    List<WatchCheckRecord>? checkHistory,
   }) {
     return ReleaseWatchState(
       watches: watches ?? this.watches,
       settings: settings ?? this.settings,
       checking: checking ?? this.checking,
       lastGlobalCheckAt: lastGlobalCheckAt ?? this.lastGlobalCheckAt,
+      checkHistory: checkHistory ?? this.checkHistory,
     );
   }
 }
@@ -74,6 +84,15 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
   }
 
   GithubReleaseRepository get _repo => ref.read(githubReleaseRepositoryProvider);
+
+  /// 本轮检查中新发现的更新条数，由 [_mergeCheckResult] 累加、写历史后清零。
+  int _pendingNewReleases = 0;
+
+  int _takePendingNewReleases() {
+    final count = _pendingNewReleases;
+    _pendingNewReleases = 0;
+    return count;
+  }
 
   /// 添加仓库：先落盘占位，再立即抓取当前最新版本作为基线。
   ///
@@ -111,6 +130,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
   }
 
   /// 手动/自动检查全部观察项；非 [force] 时受检查间隔限制。
+  /// 每次实际检查都会写入 [ReleaseWatchState.checkHistory]。
   Future<void> checkAll({bool force = false}) async {
     if (state.isLoading) await future;
     final current = _state;
@@ -119,22 +139,44 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
         current.lastGlobalCheckAt, current.settings.intervalHours)) {
       return;
     }
+    _pendingNewReleases = 0;
     _set(current.copyWith(checking: true));
     try {
       await Future.wait(
-        current.watches.map((item) => checkRepo(item.id, force: true)),
+        current.watches.map(
+          (item) => checkRepo(item.id, force: true, recordHistory: false),
+        ),
       );
       final now = DateTime.now().toUtc().toIso8601String();
+      final ids = current.watches.map((item) => item.id).toSet();
+      final relevant =
+          _state.watches.where((item) => ids.contains(item.id)).toList();
+      final failed = relevant.where((item) => item.lastError.isNotEmpty).length;
       _set(_state.copyWith(checking: false, lastGlobalCheckAt: now));
+      _appendHistory(
+        WatchCheckRecord(
+          at: now,
+          scope: '全部',
+          checked: relevant.length - failed,
+          failed: failed,
+          newReleases: _takePendingNewReleases(),
+        ),
+      );
     } catch (_) {
       // checkRepo 自身吞掉单条异常，这里只保证 checking 一定复位。
       _set(_state.copyWith(checking: false));
+      _takePendingNewReleases();
     }
     await _persist();
   }
 
   /// 检查单个仓库，更新最新版本号、未读更新日志与上次使用通道。
-  Future<void> checkRepo(String id, {bool force = false}) async {
+  /// [recordHistory] 为 false 时由 [checkAll] 统一记一条「全部」历史。
+  Future<void> checkRepo(
+    String id, {
+    bool force = false,
+    bool recordHistory = true,
+  }) async {
     final current = _state;
     final index = current.watches.indexWhere((item) => item.id == id);
     if (index < 0) return;
@@ -147,6 +189,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
     final target = parseGithubRepoTarget(repo.slug);
     if (target == null) return;
 
+    Object? failure;
     try {
       final result = await _repo.fetchLatest(
         target,
@@ -166,12 +209,24 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
       }
       _set(_state.copyWith(watches: watches, settings: settings));
     } catch (error) {
+      failure = error;
       final watches = [..._state.watches];
       watches[index] = repo.copyWith(
         lastCheckedAt: now,
         lastError: '$error',
       );
       _set(_state.copyWith(watches: watches));
+    }
+    if (recordHistory) {
+      _appendHistory(
+        WatchCheckRecord(
+          at: now,
+          scope: repo.slug,
+          checked: failure == null ? 1 : 0,
+          failed: failure == null ? 0 : 1,
+          newReleases: _takePendingNewReleases(),
+        ),
+      );
     }
     await _persist();
   }
@@ -187,6 +242,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
     final fresh = repo.initialized
         ? releases.where((item) => _isNewerThanBaseline(item, repo)).toList()
         : <WatchedRelease>[];
+    if (fresh.isNotEmpty) _pendingNewReleases += fresh.length;
     final merged = _mergeUnread(repo.unreadReleases, fresh);
     return repo.copyWith(
       latestTag: latest.tag,
@@ -270,6 +326,16 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
         Duration(hours: intervalHours);
   }
 
+  /// 把一次检查记录插到历史最前面，超出上限时丢弃最旧的。
+  void _appendHistory(WatchCheckRecord record) {
+    final current = _state;
+    _set(current.copyWith(
+      checkHistory: [record, ...current.checkHistory]
+          .take(releaseWatchHistoryLimit)
+          .toList(),
+    ));
+  }
+
   ReleaseWatchState get _state =>
       state.valueOrNull ?? const ReleaseWatchState();
 
@@ -286,6 +352,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
       }
       final rawWatches = decoded['watches'] as List<dynamic>? ?? [];
       final rawSettings = decoded['settings'] as Map<String, Object?>?;
+      final rawHistory = decoded['checkHistory'] as List<dynamic>? ?? [];
       return ReleaseWatchState(
         watches: rawWatches
             .whereType<Map<String, Object?>>()
@@ -295,6 +362,11 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
             ? const ReleaseWatchSettings()
             : ReleaseWatchSettings.fromJson(rawSettings),
         lastGlobalCheckAt: decoded['lastGlobalCheckAt'] as String? ?? '',
+        checkHistory: rawHistory
+            .whereType<Map<String, Object?>>()
+            .map(WatchCheckRecord.fromJson)
+            .take(releaseWatchHistoryLimit)
+            .toList(),
       );
     } on FormatException {
       // 本地缓存损坏时回到空列表，避免整个应用启动失败。
@@ -308,6 +380,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
       'watches': current.watches.map((item) => item.toJson()).toList(),
       'settings': current.settings.toJson(),
       'lastGlobalCheckAt': current.lastGlobalCheckAt,
+      'checkHistory': current.checkHistory.map((item) => item.toJson()).toList(),
     };
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(releaseWatchStorageKey, jsonEncode(payload));

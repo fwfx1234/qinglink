@@ -307,25 +307,27 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
 - 添加方式：粘贴仓库主页、`/releases`、`/releases/tag/...`、`releases.atom` 链接，
   或直接填 `owner/repo`；解析出 `owner/repo` 后立即抓取当前最新版本作为基线。
 - 本地存储：观察列表、上次看到的 `tag / 标题 / 发布时间 / 更新日志 / 发布页`、
-  未读更新、检查间隔与加速通道全部以 JSON 存在 `SharedPreferences`
-  （键 `github_release_watch_v1`），不写安全存储、不依赖 PC。
+  未读更新、检查间隔与加速通道、以及每次检查的时间与结果摘要（最多 30 条）全部以 JSON
+  存在 `SharedPreferences`（键 `github_release_watch_v1`），不写安全存储、不依赖 PC。
 - 更新判定：首次采样只建基线、不报「有新版本」；之后按发布时间晚于基线且 `tag` 不同
   判定新 Release，合并去重后按时间倒序展示更新日志。打开日志弹层并关闭即清除未读角标，
   「更多」页入口会显示未读条数。
-- 自动检查：应用启动 5 秒后、每次从后台恢复（`ReleaseWatchBootstrap`）以及前台每 15 分钟
-  轮询判定一次，默认每 6 小时检查（可在 1 / 6 / 12 / 24 小时之间调整）；页面支持下拉刷新
-  和单仓「立即检查」。应用完全退出后没有系统级后台定时任务，不承诺离线推送。
+- 检查入口与记录：顶栏并列「全部检查」「添加仓库」两个按钮；下拉刷新直接触发全部检查。
+  自动检查（应用启动 5 秒后、从后台恢复、前台每 15 分钟轮询，默认每 6 小时执行，
+  可在 1 / 6 / 12 / 24 小时之间调整）、下拉刷新、顶栏全部检查与单仓「立即检查」
+  都会记下带时分秒的检查时间与成功 / 失败 / 新增更新摘要，点页面状态条查看「检查记录」，
+  点右侧设置图标调整监控设置。应用完全退出后没有系统级后台定时任务，不承诺离线推送。
 - 国内网络加速：默认「国内加速代理」通道优先通过 `gh-proxy.org` 访问
   `api.github.com`，并尝试 `v6.gh-proxy.org` 备用节点，失败再回退 Atom 与直连；
   也支持手动选择「自动择优」「直连」「Releases Atom」或填自定义镜像前缀
   （自建反代 / 其它加速域名）。所有通道只读取公开 Release 元信息，不发送账号凭据；
   失败原因按通道汇总展示在卡片上。这里的通道偏好同时作用于「检查更新」的 API
   与 APK / 校验清单下载（见上文「国内下载与检查加速」）。
-- 相关实现：`models/release_watch.dart`（设置、观察项与 Release 模型）、
+- 相关实现：`models/release_watch.dart`（设置、观察项、Release 与检查记录模型）、
   `services/github_release_parser.dart`（链接规范化、JSON 与 Atom 解析、HTML 正文转纯文本）、
   `data/repositories/github_release_repository.dart`（多通道竞速与回退）、
-  `providers/release_watch_provider.dart`（持久化、更新判定与定时检查）、
-  `screens/release_watch/*`（页面、添加/日志/设置弹层与生命周期触发）。
+  `providers/release_watch_provider.dart`（持久化、更新判定、定时检查与检查历史）、
+  `screens/release_watch/*`（页面、添加/日志/设置/检查记录弹层与生命周期触发）。
 
 ## 进程页图标
 

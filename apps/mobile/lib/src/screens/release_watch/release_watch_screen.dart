@@ -13,6 +13,7 @@ import '../../theme/app_theme.dart';
 import '../../utils/snackbar_extension.dart';
 import '../../widgets/app_ui.dart';
 import 'release_watch_add_sheet.dart';
+import 'release_watch_history_sheet.dart';
 import 'release_watch_notes_sheet.dart';
 import 'release_watch_settings_sheet.dart';
 import 'release_watch_tile.dart';
@@ -32,7 +33,7 @@ class ReleaseWatchScreen extends ConsumerWidget {
       body: SafeArea(
         bottom: false,
         child: RefreshIndicator(
-          onRefresh: () => ref.read(releaseWatchProvider.notifier).checkAll(force: true),
+          onRefresh: () => _checkAll(context, ref),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(
@@ -44,24 +45,22 @@ class ReleaseWatchScreen extends ConsumerWidget {
             children: [
               _TopBar(
                 checking: state.checking,
+                canCheckAll: state.watches.isNotEmpty,
                 onAdd: () => _add(context, ref),
+                onCheckAll: () => _checkAll(context, ref),
               ),
               const SizedBox(height: AppSpacing.sm),
               _StatusSummary(
                 state: state,
-                onTap: () => _openSettings(context, ref, state),
+                onHistory: () => _openHistory(context, state),
+                onSettings: () => _openSettings(context, ref, state),
               ),
               const SizedBox(height: AppSpacing.lg),
               if (state.watches.isEmpty)
                 EmptyState(
                   icon: Icons.rss_feed_rounded,
-                  title: '还没有观察的仓库',
-                  message: '添加 GitHub 仓库后，会自动记录最新版本并在发布新版本时展示更新日志',
-                  action: PrimaryButton(
-                    label: '添加 GitHub 仓库',
-                    icon: Icons.add_rounded,
-                    onPressed: () => _add(context, ref),
-                  ),
+                  title: '还没有监控的仓库',
+                  message: '点击顶部「添加仓库」后，会自动记录最新版本并在发布新版本时展示更新日志',
                 )
               else ...[
                 SectionHeading(
@@ -83,27 +82,12 @@ class ReleaseWatchScreen extends ConsumerWidget {
                   ),
                   const SizedBox(height: AppSpacing.md),
                 ],
-                const SizedBox(height: AppSpacing.sm),
-                PrimaryButton(
-                  label: '添加 GitHub 仓库',
-                  icon: Icons.add_rounded,
-                  expand: true,
-                  onPressed: () => _add(context, ref),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                SecondaryButton(
-                  label: state.checking ? '正在检查…' : '立即检查全部',
-                  icon: Icons.refresh_rounded,
-                  expand: true,
-                  onPressed:
-                      state.checking ? null : () => _checkAll(context, ref),
-                ),
               ],
               const SizedBox(height: AppSpacing.lg),
               Text(
-                '默认通过 GitHub API 与 gh-proxy 国内加速线路自动择优，'
-                '也可在设置里改用自定义镜像。仅监测公开仓库的 Release 元信息，'
-                '首次添加记录当前版本为基线，之后发现新版本才会提示。',
+                '默认走 gh-proxy 国内加速通道，也可在设置里改用自定义镜像。'
+                '下拉刷新或点击顶部「全部检查」都会立即检查并记录时间；'
+                '仅监测公开仓库的 Release 元信息，首次添加记录当前版本为基线。',
                 style: AppText.meta.copyWith(color: palette.textSubtle),
               ),
             ],
@@ -173,12 +157,34 @@ class ReleaseWatchScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _openHistory(
+    BuildContext context,
+    ReleaseWatchState state,
+  ) async {
+    await showReleaseWatchHistorySheet(context, history: state.checkHistory);
+  }
+
   Future<void> _checkAll(BuildContext context, WidgetRef ref) async {
+    final before = ref.read(releaseWatchProvider).valueOrNull;
+    if (before?.checking == true) return;
+    if (before?.watches.isEmpty == true) {
+      if (context.mounted) context.showInfoSnackBar('还没有监控的仓库，请先点击「添加仓库」');
+      return;
+    }
     await ref.read(releaseWatchProvider.notifier).checkAll(force: true);
     if (!context.mounted) return;
-    final unread = ref.read(releaseWatchProvider).valueOrNull?.unreadCount ?? 0;
+    final state = ref.read(releaseWatchProvider).valueOrNull;
+    final latest = state == null || state.checkHistory.isEmpty
+        ? null
+        : state.checkHistory.first;
+    final clock = latest == null ? '' : '（${formatCheckTime(latest.at)}）';
+    if (latest != null && latest.checked == 0 && latest.failed > 0) {
+      context.showWarningSnackBar('检查失败$clock，请稍后重试或切换通道');
+      return;
+    }
+    final unread = state?.unreadCount ?? 0;
     context.showSuccessSnackBar(
-      unread > 0 ? '检查完成，共 $unread 条未读更新' : '检查完成，暂无新版本',
+      unread > 0 ? '检查完成$clock，共 $unread 条未读更新' : '检查完成$clock，暂无新版本',
     );
   }
 
@@ -196,61 +202,97 @@ class ReleaseWatchScreen extends ConsumerWidget {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.checking, required this.onAdd});
+  const _TopBar({
+    required this.checking,
+    required this.canCheckAll,
+    required this.onAdd,
+    required this.onCheckAll,
+  });
 
   final bool checking;
+  final bool canCheckAll;
   final VoidCallback onAdd;
+  final VoidCallback onCheckAll;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return SizedBox(
-      height: AppMetrics.navHeight,
-      child: Row(
-        children: [
-          IconBtn(
-            icon: Icons.chevron_left_rounded,
-            tooltip: '返回',
-            tonal: true,
-            iconSize: 22,
-            onPressed: () => Navigator.of(context).maybePop(),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Text(
-            '版本更新监控',
-            style: AppText.sectionTitle.copyWith(color: palette.textPrimary),
-          ),
-          const Spacer(),
-          if (checking)
-            Padding(
-              padding: const EdgeInsets.only(right: AppSpacing.sm),
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: palette.brand,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: AppMetrics.navHeight,
+          child: Row(
+            children: [
+              IconBtn(
+                icon: Icons.chevron_left_rounded,
+                tooltip: '返回',
+                tonal: true,
+                iconSize: 22,
+                onPressed: () => Navigator.of(context).maybePop(),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Text(
+                  '版本更新监控',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      AppText.sectionTitle.copyWith(color: palette.textPrimary),
                 ),
               ),
-            ),
-          PrimaryButton(
-            label: '添加',
-            icon: Icons.add_rounded,
-            small: true,
-            height: AppMetrics.minTap,
-            onPressed: onAdd,
+              if (checking) ...[
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: palette.brand,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+              ],
+            ],
           ),
-        ],
-      ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Row(
+          children: [
+            Expanded(
+              child: SecondaryButton(
+                label: checking ? '正在检查…' : '全部检查',
+                icon: Icons.refresh_rounded,
+                height: AppMetrics.minTap,
+                onPressed: checking || !canCheckAll ? null : onCheckAll,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: PrimaryButton(
+                label: '添加仓库',
+                icon: Icons.add_rounded,
+                small: true,
+                height: AppMetrics.minTap,
+                onPressed: onAdd,
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
 
 class _StatusSummary extends StatelessWidget {
-  const _StatusSummary({required this.state, required this.onTap});
+  const _StatusSummary({
+    required this.state,
+    required this.onHistory,
+    required this.onSettings,
+  });
 
   final ReleaseWatchState state;
-  final VoidCallback onTap;
+  final VoidCallback onHistory;
+  final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -259,29 +301,47 @@ class _StatusSummary extends StatelessWidget {
     final channel = settings.lastSuccessChannel.isEmpty
         ? settings.channel.label
         : settings.lastSuccessChannel;
+    final lastAt = state.lastCheckAt;
     return AppCard(
       radius: AppRadius.lg,
       padding: const EdgeInsets.symmetric(
         horizontal: AppMetrics.cardPadding,
         vertical: AppSpacing.md,
       ),
-      onTap: onTap,
+      onTap: onHistory,
       child: Row(
         children: [
-          Icon(Icons.tune_rounded, size: 18, color: palette.brand),
+          Icon(Icons.history_rounded, size: 18, color: palette.brand),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
-            child: Text(
-              '每 ${settings.intervalHours} 小时检查 · 线路：$channel',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppText.meta.copyWith(color: palette.textMuted),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  lastAt.isEmpty
+                      ? '暂无检查记录 · 点击查看'
+                      : '最近检查 ${formatCheckTime(lastAt)} · 查看记录',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.label.copyWith(color: palette.textPrimary),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '每 ${settings.intervalHours} 小时检查 · 线路：$channel · 共 ${state.checkHistory.length} 条记录',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.meta.copyWith(color: palette.textMuted),
+                ),
+              ],
             ),
           ),
-          Icon(
-            Icons.chevron_right_rounded,
-            size: 18,
-            color: palette.textSubtle,
+          IconBtn(
+            icon: Icons.tune_rounded,
+            tooltip: '监控设置',
+            size: AppMetrics.minTap,
+            iconSize: 18,
+            onPressed: onSettings,
           ),
         ],
       ),
