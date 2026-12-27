@@ -144,6 +144,7 @@ jobs:
             注：旧版本客户端无法从本 release 自动更新，请手动下载安装。
           files: release-assets/*
           fail_on_unmatched_files: true
+          overwrite_files: true
 
       - name: 同步到 Gitee Release
         uses: ./.github/actions/sync-gitee-release

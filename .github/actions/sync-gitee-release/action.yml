@@ -103,6 +103,10 @@ runs:
         else
           BODY=""
         fi
+        # Gitee 创建 Release 要求描述非空，而资产目录模式下这里可能为空。
+        if [ -z "$(printf '%s' "$BODY" | tr -d '[:space:]')" ]; then
+          BODY="QingLink Release $TAG 发布包与校验清单。"
+        fi
 
         echo "=== 查询 Gitee Release $TAG ==="
         RELEASE_ID=""
@@ -119,53 +123,27 @@ runs:
 
         if [ -z "$RELEASE_ID" ]; then
           echo "=== 创建 Gitee Release $TAG ==="
-          # GitHub 的 commit SHA 可能尚未被 Gitee 镜像同步；带上 target_commitish
-          # 会触发 400（target_commitish 不存在）。先按 SHA 建，400 时退回不指定
-          # target_commitish，让 Gitee 用默认分支/已存在的 tag 建 Release。
-          build_payload() {
-            local commit="$1"
-            if [ -n "$commit" ]; then
-              jq -n \
-                --arg token "$GITEE_TOKEN" \
-                --arg tag "$TAG" \
-                --arg name "$NAME" \
-                --arg body "$BODY" \
-                --arg commit "$commit" \
-                '{access_token: $token, tag_name: $tag, name: $name, body: $body,
-                  prerelease: false, target_commitish: $commit}' > gitee-payload.json
-            else
-              jq -n \
-                --arg token "$GITEE_TOKEN" \
-                --arg tag "$TAG" \
-                --arg name "$NAME" \
-                --arg body "$BODY" \
-                '{access_token: $token, tag_name: $tag, name: $name, body: $body,
-                  prerelease: false}' > gitee-payload.json
-            fi
-          }
-          CODE=0
-          for COMMIT in "${GITHUB_SHA:-}" ""; do
-            build_payload "$COMMIT"
-            CODE=$(curl -sS $COMMON_CURL -X POST "$API/releases" \
-              -H 'Content-Type: application/json;charset=UTF-8' \
-              --data-binary @gitee-payload.json -o gitee-release.json \
-              -w '%{http_code}')
-            RELEASE_ID=$(jq -r '.id // empty' gitee-release.json 2>/dev/null || true)
-            if [ -n "$RELEASE_ID" ]; then
-              echo "创建成功（HTTP $CODE，target_commitish=${COMMIT:-省略}，ID $RELEASE_ID）"
-              break
-            fi
-            echo "创建请求 HTTP $CODE（target_commitish=${COMMIT:-省略}）" >&2
-            cat gitee-release.json >&2
-            if [ "$CODE" != "400" ] || [ -z "$COMMIT" ]; then
-              break
-            fi
-          done
+          # Gitee 同时要求 body 与 target_commitish 非空；body 已在上面兜底。
+          jq -n \
+            --arg token "$GITEE_TOKEN" \
+            --arg tag "$TAG" \
+            --arg name "$NAME" \
+            --arg body "$BODY" \
+            --arg commit "${GITHUB_SHA:-master}" \
+            '{access_token: $token, tag_name: $tag, name: $name, body: $body,
+              prerelease: false, target_commitish: $commit}' > gitee-payload.json
+          CODE=$(curl -sS $COMMON_CURL -X POST "$API/releases" \
+            -H 'Content-Type: application/json;charset=UTF-8' \
+            --data-binary @gitee-payload.json -o gitee-release.json \
+            -w '%{http_code}')
+          RELEASE_ID=$(jq -r '.id // empty' gitee-release.json 2>/dev/null || true)
           rm -f gitee-payload.json
           if [ -z "$RELEASE_ID" ]; then
             echo "创建 Gitee Release 失败（HTTP $CODE）" >&2
+            cat gitee-release.json >&2
             exit 1
           fi
+          echo "创建成功（HTTP $CODE，ID $RELEASE_ID）"
         else
           echo "复用已有 Gitee Release（ID $RELEASE_ID）"
         fi
