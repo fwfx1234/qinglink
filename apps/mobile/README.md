@@ -189,12 +189,13 @@ S8 是**手机端唯一的设置界面**，不再有第二处开关：
 
 更新来源是本项目的 GitHub Releases 与 Gitee Releases，只认 `mobile-v` 前缀的 tag：
 
-- tag 格式 `mobile-v<三位语义版本>`，例如 `mobile-v1.0.1`；必须与 `pubspec.yaml`
-  的 `version` 一致，CI 会校验，不一致直接失败。历史 `mobile-v1.0.0+13` 这类带
-  构建号的 tag 仍被兼容。
+- tag 格式 `mobile-v<三位语义版本>`，例如 `mobile-v1.0.2`；必须与 `pubspec.yaml`
+  的 `version` 前三位一致，且 pubspec 须附带 `+<派生构建号>`（如 `1.0.2+10002`），
+  否则 Flutter 会把 Android `versionCode` 打成 1、旧包无法覆盖安装。CI 会严格校验，
+  不一致直接失败；历史 `mobile-v1.0.0+13` 这类带构建号的 tag 仍被兼容。
 - 版本比较按 `major.minor.patch` 三段进行，相同再比历史 tag 的显式构建号。
-  Android versionCode 由 CI 从三位版本按 `major*10000 + minor*100 + patch` 派生，
-  客户端按同一公式校验下载包。只接受 tag 版本**严格新于**当前版本且带 APK
+  Android versionCode 由 `major*10000 + minor*100 + patch` 派生（与客户端
+  `_expectedVersionCode` 同公式）。只接受 tag 版本**严格新于**当前版本且带 APK
   资产的正式 release（跳过 draft 和 prerelease）。
 - 两条渠道并发查询，各自失败互不影响：只有两条都失败才报错；版本不同取更高者，
   版本相同优先有可安装 APK 的那条，再优先 Gitee（国内速度）。下载与校验都回到

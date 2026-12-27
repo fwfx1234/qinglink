@@ -101,8 +101,11 @@ cd apps\mobile; flutter pub get; flutter run
 
 ### 2.4 版本号
 
-桌面端、服务端与移动端统一使用**三位语义版本**，形如 `1.0.1`（见根 `Cargo.toml`
-的 `[workspace.package] version` 与 `apps/mobile/pubspec.yaml` 的 `version`，两者保持同步）：
+桌面端、服务端与移动端统一使用**三位语义版本**，形如 `1.0.2`（见根 `Cargo.toml`
+的 `[workspace.package] version` 与 `apps/mobile/pubspec.yaml` 的 `version` 前半段，
+两者保持同步；移动端 pubspec 还须附带内部构建号，如 `1.0.2+10002`，
+否则 Flutter 会把 Android `versionCode` 打成 1 而无法覆盖旧包，但界面与 tag
+始终只显示三位）：
 
 - 用户可见版本号与 Release tag 均为三位（`desktop-v1.0.1` / `mobile-v1.0.1`），
   **手工维护**：功能变了改 minor，只有修 bug 改 patch，破坏性变更改 major；
@@ -154,7 +157,7 @@ GitHub Actions 两条流水线按 tag 前缀分流，tag 是版本号唯一真�
 | 流水线 | 触发 | 校验 | 构建与产物 |
 | --- | --- | --- | --- |
 | `.github/workflows/desktop-release.yml` | `desktop-v<三位语义版本>` | tag 版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS`，随后同步到 Gitee Release |
-| `.github/workflows/mobile-release.yml` | `mobile-v<三位语义版本>` | tag 版本 == `pubspec.yaml` 的 `version` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze`，随后同步到 Gitee Release |
+| `.github/workflows/mobile-release.yml` | `mobile-v<三位语义版本>` | tag 版本 == `pubspec.yaml` 的 `version` 前半段，且随附 `+<派生构建号>` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze`，随后同步到 Gitee Release |
 | `.github/workflows/sync-gitee.yml` | 手动触发（`workflow_dispatch`） | GitHub Release 资产 SHA-256 校验 | 不重编：回填历史或最新 Release 到 Gitee，可指定逗号分隔的 tag 列表 |
 
 Gitee 侧只**搬运**而不重编：GitHub 那一条已经用固定密钥签好名并跑过

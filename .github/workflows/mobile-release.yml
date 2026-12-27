@@ -1,10 +1,10 @@
 # QingLink 移动端发布流水线
 #
 # 触发：推送 `mobile-v<三位语义版本>` 标签，例如 `mobile-v1.0.1`。
-# tag 是版本号唯一真相源：CI 校验它是三位语义版本且与 pubspec.yaml 一致，
-# 用 --build-name 覆盖 versionName，并从语义版本派生单调递增的 Android versionCode
-# （major*10000 + minor*100 + patch，如 1.0.1 -> 10001），确保 APK 既能覆盖旧包安装，
-# 也不必把构建号写进用户可见的版本号。
+# tag 是用户可见版本号的唯一真相源（三位，如 mobile-v1.0.2）；pubspec.yaml 写
+# `1.0.2+10002`，其中内部构建号由 major*10000 + minor*100 + patch 派生。
+# CI 校验 tag 与 pubspec 严格一致，保证 APK 的 versionCode 单调递增、能覆盖旧包安装，
+# 而界面与 Release tag 始终只显示三位版本号。
 #
 # 产物：一个 GitHub Release，含两个 asset：
 #   QingLink-mobile-<版本>-android.apk
@@ -57,9 +57,11 @@ jobs:
           # Android versionCode 必须是递增整数；与 update_provider.dart 的
           # _expectedVersionCode 保持一致，旧客户端也能正确校验新包。
           BUILD=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          # 用户可见版本是三位，pubspec 必须附带同一公式派生的内部构建号，
+          # 否则 Flutter 会把 Android versionCode 打成 1，旧包无法覆盖安装。
           PUB_VERSION=$(grep -m1 '^version:' apps/mobile/pubspec.yaml | sed 's/version:[[:space:]]*//')
-          if [ "$PUB_VERSION" != "$VERSION" ]; then
-            echo "tag 版本 $VERSION 与 pubspec.yaml $PUB_VERSION 不一致" >&2
+          if [ "$PUB_VERSION" != "$VERSION+$BUILD" ]; then
+            echo "tag 版本 $VERSION（期望 pubspec.yaml 为 $VERSION+$BUILD）与 $PUB_VERSION 不一致" >&2
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
