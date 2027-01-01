@@ -35,6 +35,8 @@ class ElNinoCacheService {
   }
 
   /// 读取缓存元信息；无缓存返回 `null`。
+  ///
+  /// 旧版本元信息不含文件清单，此时实时扫描缓存目录补齐，保证界面能看到具体文件。
   static Future<ElNinoCacheInfo?> info() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(infoKey);
@@ -43,11 +45,42 @@ class ElNinoCacheService {
       final parsed = ElNinoCacheInfo.fromJson(
         jsonDecode(raw) as Map<String, dynamic>,
       );
-      final entry = File('${(await cacheDir()).path}/index.html');
-      return entry.existsSync() ? parsed : null;
+      final dir = await cacheDir();
+      final entry = File('${dir.path}/index.html');
+      if (!entry.existsSync()) return null;
+      if (parsed.files.isNotEmpty) return parsed;
+      final files = await _scanFiles(dir);
+      return ElNinoCacheInfo(
+        fileCount: parsed.fileCount > 0 ? parsed.fileCount : files.length,
+        totalBytes: parsed.totalBytes > 0
+            ? parsed.totalBytes
+            : files.fold<int>(0, (sum, file) => sum + file.sizeBytes),
+        cachedAt: parsed.cachedAt,
+        commitSha: parsed.commitSha,
+        files: files,
+      );
     } catch (_) {
       return null;
     }
+  }
+
+  /// 扫描缓存目录，返回按路径排序的文件清单与大小。
+  static Future<List<ElNinoCachedFile>> _scanFiles(Directory dir) async {
+    final result = <ElNinoCachedFile>[];
+    if (!dir.existsSync()) return result;
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final relative = entity.path
+          .substring(dir.path.length)
+          .replaceAll(RegExp(r'^[/\\]+'), '')
+          .replaceAll('\\', '/');
+      if (relative.isEmpty) continue;
+      result.add(
+        ElNinoCachedFile(path: relative, sizeBytes: entity.lengthSync()),
+      );
+    }
+    result.sort((a, b) => a.path.compareTo(b.path));
+    return result;
   }
 
   /// 判断 Git Tree 中的路径是否属于静态站运行必需文件。
@@ -84,14 +117,17 @@ class ElNinoCacheService {
 
     var done = 0;
     var totalBytes = 0;
+    final cachedFiles = <ElNinoCachedFile>[];
     for (final path in files) {
       final bytes = await _downloadFile(path, accel);
       final out = File('${staging.path}/$path');
       await out.parent.create(recursive: true);
       await out.writeAsBytes(bytes);
       totalBytes += bytes.length;
+      cachedFiles.add(ElNinoCachedFile(path: path, sizeBytes: bytes.length));
       onProgress?.call(++done, files.length);
     }
+    cachedFiles.sort((a, b) => a.path.compareTo(b.path));
 
     if (backup.existsSync()) await backup.delete(recursive: true);
     if (base.existsSync()) await base.rename(backup.path);
@@ -108,6 +144,7 @@ class ElNinoCacheService {
       totalBytes: totalBytes,
       cachedAt: DateTime.now().toIso8601String(),
       commitSha: tree.sha,
+      files: cachedFiles,
     );
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(infoKey, jsonEncode(info.toJson()));
@@ -124,17 +161,20 @@ class ElNinoCacheService {
 
   /// 获取 Git Trees 列表。
   static Future<_TreeResult> _fetchTree(ReleaseWatchSettings accel) async {
-    final api = 'https://api.github.com/repos/$repo/git/trees/$branch?recursive=1';
+    final api =
+        'https://api.github.com/repos/$repo/git/trees/$branch?recursive=1';
     Object? lastError;
     for (final url in GithubAccel.candidates(api, accel)) {
       try {
-        final response = await http.get(
-          Uri.parse(url),
-          headers: const {
-            'Accept': 'application/vnd.github+json',
-            'User-Agent': 'QingLink-Mobile',
-          },
-        ).timeout(const Duration(seconds: 12));
+        final response = await http
+            .get(
+              Uri.parse(url),
+              headers: const {
+                'Accept': 'application/vnd.github+json',
+                'User-Agent': 'QingLink-Mobile',
+              },
+            )
+            .timeout(const Duration(seconds: 12));
         if (response.statusCode != 200) {
           lastError = HttpException('GitHub 返回 ${response.statusCode}');
           continue;

@@ -73,7 +73,6 @@ class ToolsTab extends ConsumerWidget {
         AppMetrics.tabBarInset,
       ),
       children: [
-        const SectionHeading(title: '工具'),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -81,7 +80,9 @@ class ToolsTab extends ConsumerWidget {
             crossAxisCount: 2,
             mainAxisSpacing: AppSpacing.md,
             crossAxisSpacing: AppSpacing.md,
-            childAspectRatio: 0.92,
+            // 固定行高贴合内容（图标 + 标题 + 副标题与内边距），避免按宽高比
+            // 撑出底部大块空白。
+            mainAxisExtent: 124,
           ),
           itemCount: entries.length,
           itemBuilder: (context, index) => _ToolTile(

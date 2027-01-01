@@ -116,7 +116,7 @@ class _ReleaseWatchSettingsSheetState
               keyboardType: TextInputType.url,
               onChanged: (value) => _customPrefix = value.trim(),
               decoration: const InputDecoration(
-                hintText: 'https://gh-proxy.org/',
+                hintText: 'https://gh-proxy.com/',
                 prefixIcon: Icon(Icons.dns_outlined, size: 20),
               ),
             ),
@@ -128,8 +128,8 @@ class _ReleaseWatchSettingsSheetState
           ],
           const SizedBox(height: AppSpacing.md),
           Text(
-            '「国内加速代理」是默认通道，优先通过 gh-proxy.org 访问 GitHub API 与发布资产，'
-            '失败时依次回退备用节点与直连。版本更新监控、检查更新与 APK 下载共用这里的'
+            '「国内加速代理」是默认通道，依次通过内置加速节点访问 GitHub API、Raw 与发布资产，'
+            '失败时自动回退下一个节点与直连。版本更新监控、仓库文件下载、破解网页缓存、检查更新与 APK 下载共用这里的'
             '通道选择；Gitee 仅作为同版本加速镜像（版本号必须与 GitHub 主仓库一致才启用），'
             '不参与版本判定。下载按所选线路依次尝试并回退，校验清单与 APK 始终来自同一'
             '线路，下载后仍逐项核对哈希与签名。仅请求公开信息，不发送账号凭据。',
@@ -151,7 +151,9 @@ class _ReleaseWatchSettingsSheetState
     final prefix = _channel == ReleaseWatchChannel.custom ? _customPrefix : '';
     Navigator.of(context).pop(
       widget.initial.copyWith(
-        intervalHours: widget.showInterval ? _interval : widget.initial.intervalHours,
+        intervalHours: widget.showInterval
+            ? _interval
+            : widget.initial.intervalHours,
         channel: _channel,
         customPrefix: prefix,
       ),
@@ -176,14 +178,16 @@ class _ChannelOption extends StatelessWidget {
     return SheetOption(
       title: channel.label,
       subtitle: switch (channel) {
-        ReleaseWatchChannel.auto => 'gh-proxy 优先，失败回退备用节点与直连',
+        ReleaseWatchChannel.auto => '内置加速节点优先，失败回退备用节点与直连',
         ReleaseWatchChannel.direct => '仅访问 api.github.com',
-        ReleaseWatchChannel.proxy => 'gh-proxy 加速节点（默认）',
+        ReleaseWatchChannel.proxy => '内置加速节点（默认）',
         ReleaseWatchChannel.atom => 'releases.atom 订阅源',
         ReleaseWatchChannel.custom => '自建反代或自有加速域名',
       },
       trailing: Icon(
-        selected ? Icons.radio_button_checked_rounded : Icons.radio_button_unchecked_rounded,
+        selected
+            ? Icons.radio_button_checked_rounded
+            : Icons.radio_button_unchecked_rounded,
         size: 20,
         color: selected ? palette.brand : palette.textSubtle,
       ),

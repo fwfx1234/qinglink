@@ -25,7 +25,7 @@ const List<Ps5KnownPanel> ps5KnownPanels = [
   Ps5KnownPanel(9999, 'CheatRunner'),
 ];
 
-/// 合并内置端口与自定义入口端口，去重后用于扫描探测。
+/// 合并内置端口与自定义入口端口，去重后用于面板探测。
 List<int> ps5ProbePorts(Ps5ToolsConfig config) {
   final ports = <int>{
     for (final panel in ps5KnownPanels) panel.port,

@@ -228,17 +228,18 @@ S8 是**手机端唯一的设置界面**，不再有第二处开关：
   与「版本更新监控」共用同一套通道偏好（`providers/update_accel_provider.dart`、
   `services/github_accel.dart`，存于 `github_release_watch_v1` 的 `settings`）：
   - 版本判定始终以 GitHub 主仓库为准；「检查更新」的 Releases API 与 APK、校验清单
-    下载都按通道偏好生成候选线路：默认走 `gh-proxy.org`，依次回退 `v6.gh-proxy.org`、
-    `ghfast.top`（仅资产）与直连；
+    下载都按通道偏好生成候选线路：默认依次尝试内置加速节点 `gh-proxy.org`、
+    `gh-proxy.com`、`v6.gh-proxy.org`、`ghfile.geekertao.top`，全部失败再回退直连；
   - 也可手动选「直连 GitHub」「自定义镜像」（填自建反代或加速前缀）或「自动择优」；
     切换后立即生效，不必重启。
   - Gitee 只是加速渠道，不参与版本判定：仅当镜像的 tag 与版本号和 GitHub 主仓库
     完全一致时，才作为一条同版本下载备选线路插入；版本号不一致或查询失败直接忽略。
   - 校验清单与 APK 按同一候选顺序配对尝试，保证两者来自同一线路；任一线路失败
     自动回退下一条，下载后仍逐项核对字节数、SHA256、包名、versionCode 与签名。
+  - 下载走流式写入临时文件（`.part`），按令牌取消，完成后核对 digest 再原子落定；
   - Gitee 镜像由独立的「同步已有 Release 到 Gitee」工作流按需手动搬运（不连累
     主发布，跨境上传慢或失败也不影响 GitHub Release）；未同步时客户端仍默认走
-    `gh-proxy.org` / `ghfast.top` 下载。Release 正文只展示功能变化，不再写下载直链。
+    内置加速节点下载。Release 正文只展示功能变化，不再写下载直链。
 
 ### 发布签名
 
@@ -333,8 +334,9 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
   状态条只展示当前检查间隔与所选通道，右侧设置图标调整监控设置；切换通道后清空
   上一次成功线路，保存即生效。
   应用完全退出后没有系统级后台定时任务，不承诺离线推送。
-- 国内网络加速：默认「国内加速代理」通道优先通过 `gh-proxy.org` 访问
-  `api.github.com`，并尝试 `v6.gh-proxy.org` 备用节点，失败再回退 Atom 与直连；
+- 国内网络加速：默认「国内加速代理」通道按顺序尝试内置节点
+  `gh-proxy.org`、`gh-proxy.com`、`v6.gh-proxy.org`、`ghfile.geekertao.top` 访问
+  `api.github.com` / `github.com` / Raw 地址，全部失败再回退 Atom 与直连；
   也支持手动选择「自动择优」「直连」「Releases Atom」或填自定义镜像前缀
   （自建反代 / 其它加速域名）。所有通道只读取公开 Release 元信息，不发送账号凭据；
   失败原因按通道汇总展示在卡片上。这里的通道偏好同时作用于「检查更新」的 API
@@ -355,26 +357,39 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
 
 | 功能 | 路由 | 做什么 |
 | --- | --- | --- |
-| 仓库与下载 | `AppRoutes.repoDownloads` | 「仓库」标签列出可下载仓库；「已下载」标签列出手机本地文件并可删除 |
+| 仓库与下载 | `AppRoutes.repoDownloads` | 「仓库」标签列出可下载仓库（含进行中的后台下载队列，可取消 / 重试 / 忽略）；「已下载」标签列出手机本地文件并可删除 |
 | 仓库配置 | `AppRoutes.repoConfig` | 添加 / 删除仓库，逐库设置「监控」「可下载」两个开关，配置检查频率与加速通道；与 `releaseWatchProvider` 共用数据 |
-| Release 文件列表 | `AppRoutes.repoReleaseFiles?repo=...` | 最近 10 个 Release 的全部文件（不限扩展名、同名去重），下载到手机并计算 SHA-256 |
-| PS5 工具（二级） | `AppRoutes.ps5Tools` | 主机摘要卡 + 扫描 / Web 面板 / 发送 payload / 离线破解四个入口 + 端口配置 |
-| 扫描本地主机 | `AppRoutes.ps5Scan` | UDP 9302 发现 + 同网段兜底，探测内置常用端口与自定义端口，选择写回本地 |
-| Web 管理面板 | `AppRoutes.ps5Panels` | 只展示探测在线的面板（内置目录命名 + 自定义入口），浏览器打开、复制地址 |
+| Release 文件列表 | `AppRoutes.repoReleaseFiles?repo=...` | 默认只展示最新 Release，可切换历史版本；列出全部文件（不限扩展名、同名去重），长文件名完整换行；下载走后台队列并可取消 / 重试，完成后计算 SHA-256 |
+| PS5 工具（二级） | `AppRoutes.ps5Tools` | 主机配置卡（IP / 名称 / MAC）+「唤醒 PS5」主按钮 + Web 面板 / 发送 payload / 离线破解入口 + 端口配置 |
+| Web 管理面板 | `AppRoutes.ps5Panels` | 只展示探测在线的面板（内置目录命名 + 自定义入口），浏览器打开、复制地址；已配置主机时进入页面自动探测 |
 | 发送 payload | `AppRoutes.ps5Send` | 单列表 + 手机文件导入，贴底「发到 elfldr」主操作 |
-| 离线破解网页 14.00 | `AppRoutes.ps5Exploit` | ElNino 整站缓存 + 手机本机 HTTP 服务 + Android 前台保活 + 服务态直发 `elfldr.elf` |
+| 离线破解网页 14.00 | `AppRoutes.ps5Exploit` | ElNino 整站缓存（可展开查看具体文件与大小）+ 手机本机 HTTP 服务 + Android 前台保活 + 服务态直发 `elfldr.elf`；展示局域网地址并支持配置服务端口、启停服务与后台保活提示 |
 
 关键网络与存储契约：
 
+- **主机配置与唤醒**：PS5 主机信息由用户在主机配置弹层手动填写（IP、显示名称、MAC 地址），
+  MAC 校验 `XX:XX:XX:XX:XX:XX` 格式；配置了 MAC 时主按钮显示「唤醒 PS5」，用
+  `Ps5WakeService` 经 `utils/wake_on_lan.dart` 发送 Wake-on-LAN 魔术封包（UDP 9 端口，
+  优先发到与主机同 /24 的本机网卡）。未配置 MAC 时主按钮引导先完善主机配置。
 - **elfldr 直发**：`POST http://<PS5_IP>:9021/`，原始 ELF 字节，仅内存执行、不落盘；不做通用面板文件上传。
 - **面板端口目录**：`services/ps5_port_catalog.dart` 内置 8084/5055/8080/8085/9090/7070/8888/9999
   等常用 Web 工具端口，仅用于探测与在线后显示名称；自定义入口同样参与探测，不命中不展示。
 - **仓库双开关**：`WatchedRepo.monitored` 控制自动检查与未读计数；`WatchedRepo.downloadable`
   控制是否出现在「仓库与下载」列表中，二者独立配置，默认均为 `true`。
+- **后台下载队列**：`providers/download_manager_provider.dart` 的 `downloadTasksProvider`
+  持有跨页面存活的下载任务（流式 `.part` 临时文件 + 进度节流 + 取消令牌 + SHA-256 校验），
+  离开 Release 文件页或仓库页不会中断进度；失败任务可重试，进行中任务可取消。
 - **手机文件导入**：`GithubDownloadService.importLocalFile` 把所选文件复制到应用私有目录 `downloads/`
   并计算 SHA-256，同名自动加序号，避免系统临时文件失效与覆盖已有下载。
-- **本机静态服务**：`LocalStaticServer` 绑定 `0.0.0.0:<端口>`（默认 8080），只服务 `ps5_elnino_1400/`
-  并拦截目录穿越；Android 侧由 `Ps5ForegroundService.kt` 前台服务 + WakeLock 保活（iOS 不支持后台常驻）。
+- **本机静态服务**：`LocalStaticServer` 绑定 `0.0.0.0:<端口>`（默认 8080，可在 PS5 工具与
+  离线破解页配置并持久化），启动前校验端口范围（1–65535）与 `ps5_elnino_1400/index.html`
+  存在，运行中改端口会先停旧服务再按新端口重启，失败回滚并提示；界面展示的地址由
+  `Ps5PortProbe.primaryLanIp(preferredHostIp: 主机 IP)` 选出局域网地址（优先 wlan/eth、
+  排除 rmnet/tun 等虚拟网卡、同 /24 加分），只服务 `ps5_elnino_1400/` 并拦截目录穿越；
+  Android 侧由 `Ps5ForegroundService.kt` 前台服务 + WakeLock 保活（iOS 不支持后台常驻），
+  未开启保活时页面给出提示。
+- **离线缓存明细**：`ElNinoCacheService` 缓存元信息缺文件列表时实时扫描目录补齐，
+  卡片提供「查看文件（N）/ 收起文件（N）」展开具体相对路径与字节数。
 - **本地数据**：`SharedPreferences` 的 `ps5_tools_config_v1` / `github_downloads_v1` / `ps5_tools_elnino_v1`
   与应用私有目录 `downloads/`、`ps5_elnino_1400/`；Android 明文 HTTP 由 `network_security_config.xml` 放行。
 
@@ -466,14 +481,13 @@ S1~S14 已按设计稿逐张实现（暗/亮两套走同一套 token，切换不
 | S13 | 按键与信号 | `screens/ir/ir_command_screen.dart` |
 | S14 | 控制流程 | `screens/ir/ir_macro_screen.dart` |
 | S15 | 工具面板 | `screens/tools_tab.dart`（底部导航第 3 个 Tab，可扩展工具网格） |
-| S16 | PS5 工具 | `screens/tools/ps5_tools_screen.dart` |
-| S17 | 扫描本地主机 | `screens/tools/ps5_scan_screen.dart` |
-| S18 | Web 管理面板 | `screens/tools/ps5_panels_screen.dart` |
-| S19 | 仓库与下载（仓库 / 已下载） | `screens/downloads/repo_downloads_screen.dart`、`download_tiles.dart` |
-| S20 | 仓库配置（监控 / 可下载） | `screens/downloads/repo_config_screen.dart` |
-| S21 | Release 文件列表 | `screens/downloads/repo_release_files_screen.dart`、`download_tiles.dart` |
-| S22 | 发送 payload | `screens/tools/ps5_send_screen.dart`、`ps5_send_tiles.dart` |
-| S23 | 离线破解网页 14.00 | `screens/tools/ps5_exploit_screen.dart`、`ps5_exploit_cards.dart` |
+| S16 | PS5 工具 | `screens/tools/ps5_tools_screen.dart`、`ps5_host_sheet.dart` |
+| S17 | Web 管理面板 | `screens/tools/ps5_panels_screen.dart` |
+| S18 | 仓库与下载（仓库 / 已下载 / 后台下载队列） | `screens/downloads/repo_downloads_screen.dart`、`download_tiles.dart` |
+| S19 | 仓库配置（监控 / 可下载） | `screens/downloads/repo_config_screen.dart` |
+| S20 | Release 文件列表（最新 / 历史切换） | `screens/downloads/repo_release_files_screen.dart`、`download_tiles.dart` |
+| S21 | 发送 payload | `screens/tools/ps5_send_screen.dart`、`ps5_send_tiles.dart` |
+| S22 | 离线破解网页 14.00 | `screens/tools/ps5_exploit_screen.dart`、`ps5_exploit_cards.dart` |
 
 底部导航为「首页 / 库 / 工具 / 更多」四项，「更多」页不再重复放版本更新监控入口。
 

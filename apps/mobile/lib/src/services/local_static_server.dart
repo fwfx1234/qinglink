@@ -17,13 +17,18 @@ class LocalStaticServer {
   int get boundPort => _server?.port ?? 0;
 
   /// 启动服务；[root] 必须是已缓存的静态站目录。
-  Future<int> start({
-    required int port,
-    required Directory root,
-  }) async {
-    if (_server != null) return _server!.port;
-    if (!root.existsSync()) {
+  Future<int> start({required int port, required Directory root}) async {
+    if (port <= 0 || port > 65535) {
+      throw const FormatException('端口应在 1–65535 之间');
+    }
+    if (!root.existsSync() || !File('${root.path}/index.html').existsSync()) {
       throw const FileSystemException('破解网页尚未缓存');
+    }
+    if (_server != null) {
+      if (_server!.port == port && _root?.path == root.path) {
+        return _server!.port;
+      }
+      await stop();
     }
     final server = await HttpServer.bind(InternetAddress.anyIPv4, port);
     _server = server;
@@ -66,7 +71,8 @@ class LocalStaticServer {
         return;
       }
       final resolved = file.resolveSymbolicLinksSync();
-      if (!(resolved == rootResolved || resolved.startsWith('$rootResolved/'))) {
+      if (!(resolved == rootResolved ||
+          resolved.startsWith('$rootResolved/'))) {
         request.response.statusCode = HttpStatus.notFound;
         await request.response.close();
         return;
@@ -89,11 +95,21 @@ class LocalStaticServer {
   /// 按扩展名返回 MIME；`.elf` 必须是 `application/octet-stream`。
   static ContentType _contentType(String path) {
     final lower = path.toLowerCase();
-    if (lower.endsWith('.html')) return ContentType('text', 'html', charset: 'utf-8');
-    if (lower.endsWith('.css')) return ContentType('text', 'css', charset: 'utf-8');
-    if (lower.endsWith('.js')) return ContentType('text', 'javascript', charset: 'utf-8');
-    if (lower.endsWith('.json')) return ContentType('application', 'json', charset: 'utf-8');
-    if (lower.endsWith('.txt')) return ContentType('text', 'plain', charset: 'utf-8');
+    if (lower.endsWith('.html')) {
+      return ContentType('text', 'html', charset: 'utf-8');
+    }
+    if (lower.endsWith('.css')) {
+      return ContentType('text', 'css', charset: 'utf-8');
+    }
+    if (lower.endsWith('.js')) {
+      return ContentType('text', 'javascript', charset: 'utf-8');
+    }
+    if (lower.endsWith('.json')) {
+      return ContentType('application', 'json', charset: 'utf-8');
+    }
+    if (lower.endsWith('.txt')) {
+      return ContentType('text', 'plain', charset: 'utf-8');
+    }
     if (lower.endsWith('.svg')) return ContentType('image', 'svg+xml');
     if (lower.endsWith('.png')) return ContentType('image', 'png');
     return ContentType('application', 'octet-stream');

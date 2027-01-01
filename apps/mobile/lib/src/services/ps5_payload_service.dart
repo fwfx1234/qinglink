@@ -15,11 +15,8 @@ import 'ps5_port_probe.dart';
 class Ps5PayloadService {
   const Ps5PayloadService._();
 
-  /// 手机当前局域网 IPv4，取不到返回空串。
-  static Future<String> localIp() async {
-    final addresses = await Ps5PortProbe.localIpv4();
-    return addresses.isEmpty ? '' : addresses.first.address;
-  }
+  /// 手机当前局域网 IPv4（优先 Wi-Fi 网段），取不到返回空串。
+  static Future<String> localIp() => Ps5PortProbe.primaryLanIp();
 
   /// 向 9021 elfldr 发送 ELF 原始字节（仅内存执行，不落盘）。
   static Future<void> sendToElfldr({

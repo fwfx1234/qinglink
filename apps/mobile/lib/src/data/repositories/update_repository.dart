@@ -27,8 +27,7 @@ const giteeReleaseApiUrl =
     'https://gitee.com/api/v5/repos/fwfx1234/qinglink/releases?per_page=30';
 
 /// Gitee 仓库的发布页前缀；API 未返回 `html_url` 时按 tag 拼出页面地址。
-const giteeReleasePageUrl =
-    'https://gitee.com/fwfx1234/qinglink/releases/tag';
+const giteeReleasePageUrl = 'https://gitee.com/fwfx1234/qinglink/releases/tag';
 
 /// 更新仓库。URL 集中在此，便于测试时替换。
 class UpdateRepository {
@@ -60,7 +59,7 @@ class UpdateRepository {
 
   /// 检查是否有比 [currentVersion] 更新的移动端 release。
   ///
-  /// GitHub 主仓库按 [settings] 的加速通道依次请求（默认 gh-proxy），
+  /// GitHub 主仓库按 [settings] 的加速通道依次请求（默认内置加速节点），
   /// 避免国内直连 `api.github.com` 超时；Gitee 镜像仅用于同版本资产加速。
   Future<ReleaseInfo?> check(String currentVersion) async {
     final releases = _decodeList(await _fetchReleasesJson());
@@ -82,9 +81,9 @@ class UpdateRepository {
       final info = _toReleaseInfo(map, tag, version);
       if (info == null) continue;
       if (newest == null ||
-          ParsedVersion.parse(info.version).isNewerThan(
-            ParsedVersion.parse(newest.version),
-          )) {
+          ParsedVersion.parse(
+            info.version,
+          ).isNewerThan(ParsedVersion.parse(newest.version))) {
         newest = info;
       }
     }
@@ -99,7 +98,10 @@ class UpdateRepository {
     for (final url in candidates) {
       try {
         final response = await _client
-            .get(Uri.parse(url), headers: const {'User-Agent': 'QingLink-Mobile'})
+            .get(
+              Uri.parse(url),
+              headers: const {'User-Agent': 'QingLink-Mobile'},
+            )
             .timeout(const Duration(seconds: 12));
         if (response.statusCode == 200) {
           try {
@@ -111,16 +113,16 @@ class UpdateRepository {
         errors.add(_httpFailure('检查更新失败', response.statusCode));
       } catch (error) {
         final text = error.toString().toLowerCase();
-        errors.add(text.contains('timeout')
-            ? '连接超时'
-            : (text.contains('socketexception') || text.contains('network')
-                ? '网络不可达'
-                : '$error'));
+        errors.add(
+          text.contains('timeout')
+              ? '连接超时'
+              : (text.contains('socketexception') || text.contains('network')
+                    ? '网络不可达'
+                    : '$error'),
+        );
       }
     }
-    throw errors.isEmpty
-        ? '检查更新失败：所有线路均不可用'
-        : errors.take(3).join('；');
+    throw errors.isEmpty ? '检查更新失败：所有线路均不可用' : errors.take(3).join('；');
   }
 
   /// 仅当镜像存在与 GitHub 主仓库 [tag] / [version] 完全一致的 release 时返回。
@@ -156,7 +158,9 @@ class UpdateRepository {
   ) async {
     final request = http.Request('GET', Uri.parse(url));
     request.headers['User-Agent'] = 'QingLink-Mobile';
-    final response = await _client.send(request).timeout(const Duration(minutes: 10));
+    final response = await _client
+        .send(request)
+        .timeout(const Duration(minutes: 10));
     if (response.statusCode != 200) {
       throw _httpFailure('下载更新失败', response.statusCode);
     }
@@ -214,11 +218,11 @@ class UpdateRepository {
 
   /// 把 HTTP 状态码翻成能指导下一步的说法：404 基本都是发布页少了文件。
   String _httpFailure(String action, int status) => switch (status) {
-        404 => '$action：${channel.label} 发布页缺少对应文件（HTTP 404）',
-        403 => '$action：${channel.label} 访问受限，请稍后再试（HTTP 403）',
-        >= 500 => '$action：${channel.label} 服务异常（HTTP $status）',
-        _ => '$action：${channel.label} HTTP $status',
-      };
+    404 => '$action：${channel.label} 发布页缺少对应文件（HTTP 404）',
+    403 => '$action：${channel.label} 访问受限，请稍后再试（HTTP 403）',
+    >= 500 => '$action：${channel.label} 服务异常（HTTP $status）',
+    _ => '$action：${channel.label} HTTP $status',
+  };
 
   List<dynamic> _decodeList(String body) {
     final decoded = jsonDecode(body);

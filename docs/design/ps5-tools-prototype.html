@@ -343,15 +343,15 @@ body {
   <div class="chip-group" id="screenNav">
     <button class="chip active" data-screen="s15">S15 工具面板</button>
     <button class="chip" data-screen="s16">S16 PS5 工具</button>
-    <button class="chip" data-screen="s17">S17 扫描主机</button>
-    <button class="chip" data-screen="s18">S18 Web 管理面板</button>
-    <button class="chip" data-screen="s19">S19 仓库与下载</button>
-    <button class="chip" data-screen="s20">S20 仓库配置</button>
-    <button class="chip" data-screen="s21">S21 文件列表</button>
-    <button class="chip" data-screen="s22">S22 发送 payload</button>
-    <button class="chip" data-screen="s23">S23 离线破解网页</button>
+    <button class="chip" data-screen="s18">S17 Web 管理面板</button>
+    <button class="chip" data-screen="s19">S18 仓库与下载</button>
+    <button class="chip" data-screen="s20">S19 仓库配置</button>
+    <button class="chip" data-screen="s21">S20 文件列表</button>
+    <button class="chip" data-screen="s22">S21 发送 payload</button>
+    <button class="chip" data-screen="s23">S22 离线破解网页</button>
   </div>
   <div class="chip-group">
+    <button class="chip" onclick="openSheet('host')">主机配置弹层</button>
     <button class="chip" onclick="openSheet('ports')">端口配置弹层</button>
     <button class="chip" onclick="openSheet('custom')">自定义入口弹层</button>
     <button class="chip active" id="themeBtn" onclick="toggleTheme()">亮色</button>
@@ -383,7 +383,6 @@ body {
 
   <!-- ===== 一级：S15 工具面板（数据驱动可扩展网格） ===== -->
   <div class="screen active" id="s15">
-    <div class="section-title">工具</div>
     <div class="tool-grid">
       <div class="tool-tile" onclick="toast('进入「版本更新监控」')">
         <span class="badge">2</span>
@@ -418,17 +417,18 @@ body {
 
   <!-- ===== 二级：S16 PS5 工具 ===== -->
   <div class="screen" id="s16">
-    <div class="card card-lg row row-tap" onclick="go('s17')">
+    <div class="card card-lg row row-tap" onclick="openSheet('host')">
       <div class="tile-icon tone-brand">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
       </div>
       <div class="row-body">
         <div class="row-title">PS5 主机</div>
-        <div class="row-sub" style="color:var(--brand)" id="hostSummary">192.168.1.26 · 已发现</div>
-        <div class="row-sub mono" id="hostServices">8084 · 5055</div>
+        <div class="row-sub" style="color:var(--brand)" id="hostSummary">192.168.1.26 · 24:A4:3C:18:9F:2B</div>
+        <div class="row-sub mono" id="hostServices">点此修改 IP / 名称 / MAC</div>
       </div>
       <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
     </div>
+    <button class="primary-btn" style="width:100%;margin-bottom:14px" onclick="toast('已发送唤醒封包')">唤醒 PS5</button>
 
     <div class="section-title">管理入口</div>
     <div class="card row row-tap" onclick="go('s18')">
@@ -437,7 +437,7 @@ body {
       </div>
       <div class="row-body">
         <div class="row-title">Web 管理面板</div>
-        <div class="row-sub">扫描发现的面板 · 自定义入口</div>
+        <div class="row-sub">探测在线的面板 · 自定义入口</div>
       </div>
       <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
     </div>
@@ -457,52 +457,19 @@ body {
       </div>
       <div class="row-body">
         <div class="row-title">离线破解网页（14.00）</div>
-        <div class="row-sub">已缓存 26 个文件，可启动本机服务</div>
+        <div class="row-sub">已缓存 26 个文件，可查看文件明细</div>
       </div>
       <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
     </div>
-  </div>
-
-  <!-- ===== 三级：S17 扫描本地主机 ===== -->
-  <div class="screen" id="s17">
-    <div class="status-strip" id="scanStatus">
-      <span class="dot"></span>
+    <div class="card row row-tap" onclick="openSheet('ports')">
+      <div class="tile-icon sm tone-brand">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </div>
       <div class="row-body">
-        <div class="row-title" style="font-size:13px" id="scanTitle">扫描完成 · 发现 2 台 PS5</div>
-        <div class="row-sub" id="scanSub" style="margin-top:1px">UDP 9302 · 常用工具端口与自定义端口</div>
+        <div class="row-title">端口配置</div>
+        <div class="row-sub">elfldr 端口 · 本机服务端口</div>
       </div>
-      <button class="pill-btn ghost" onclick="rescan()">扫描</button>
-    </div>
-
-    <div class="section-title">局域网主机</div>
-    <div class="card">
-      <div class="row">
-        <div class="tile-icon tone-brand">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
-        </div>
-        <div class="row-body">
-          <div class="row-title">PS5 <span class="badge" style="margin-left:6px">就绪</span></div>
-          <div class="row-sub mono" style="color:var(--brand)">192.168.1.26</div>
-        </div>
-        <button class="pill-btn" id="selectBtn1" onclick="selectHost('192.168.1.26', '8084 · 5055 · 9090', 1)">已选择</button>
-      </div>
-      <div class="svc-row">
-        <span class="svc-chip">8084 Payload Manager</span>
-        <span class="svc-chip">5055 HEN / Toolbox</span>
-        <span class="svc-chip">9090 etaHEN DPI</span>
-      </div>
-    </div>
-    <div class="card">
-      <div class="row">
-        <div class="tile-icon tone-warn">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
-        </div>
-        <div class="row-body">
-          <div class="row-title">PS5 <span class="badge warn" style="margin-left:6px">待机</span></div>
-          <div class="row-sub mono">192.168.1.31</div>
-        </div>
-        <button class="pill-btn ghost" id="selectBtn2" onclick="selectHost('192.168.1.31', '无在线服务', 2)">选择</button>
-      </div>
+      <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
     </div>
   </div>
 
@@ -512,7 +479,7 @@ body {
       <span class="dot" id="probeDot"></span>
       <div class="row-body">
         <div class="row-title" style="font-size:13px">PS5 · <span id="panelIp">192.168.1.26</span></div>
-        <div class="row-sub" id="probeText" style="margin-top:1px">点击「探测」检查面板状态</div>
+        <div class="row-sub" id="probeText" style="margin-top:1px">进入页面自动探测 · 可手动重新探测</div>
       </div>
       <button class="pill-btn ghost" onclick="probe()">探测</button>
     </div>
@@ -570,6 +537,14 @@ body {
 
   <!-- ===== 三级：S19 仓库与下载（通用能力，非 PS5） ===== -->
   <div class="screen" id="s19">
+    <div class="status-strip">
+      <span class="spinner"></span>
+      <div class="row-body">
+        <div class="row-title" style="font-size:13px">payload_manager.elf</div>
+        <div class="row-sub" style="margin-top:1px">后台下载中 · 62%</div>
+      </div>
+      <button class="pill-btn ghost" onclick="toast('已取消下载')">取消</button>
+    </div>
     <div class="tab-row">
       <button class="repo-chip active" onclick="switchTab(this,'repo')">仓库</button>
       <button class="repo-chip" onclick="switchTab(this,'files')">已下载（2）</button>
@@ -684,7 +659,13 @@ body {
 
   <!-- ===== 三级：S21 Release 文件列表 ===== -->
   <div class="screen" id="s21">
-    <div class="section-title">文件（4）</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+      <div class="row-body">
+        <div class="row-title" style="font-size:14px">v1.4.2 <span class="badge" style="margin-left:6px">最新</span></div>
+        <div class="row-sub">2027-01-01 · 4 个文件</div>
+      </div>
+      <button class="pill-btn ghost" onclick="toast('选择历史版本')">历史版本</button>
+    </div>
     <div class="card">
       <div class="row">
         <div class="tile-icon sm tone-brand">
@@ -724,7 +705,7 @@ body {
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
         </div>
         <div class="row-body">
-          <div class="row-title">release-notes.txt</div>
+          <div class="row-title">ps5-payload-manager-full-offline-installer-with-extra-long-file-name-v1.4.2.zip</div>
           <div class="row-sub">v1.4.2 · 4.2 KB</div>
         </div>
         <button class="pill-btn ghost" onclick="toast('已保存 release-notes.txt')">下载</button>
@@ -774,6 +755,14 @@ body {
         </div>
       </div>
       <div class="divider"></div>
+      <button class="pill-btn ghost" style="width:100%;margin-bottom:8px" id="cacheFilesToggle" onclick="toggleCacheFiles()">查看文件（26）</button>
+      <div id="cacheFiles" style="display:none;margin-bottom:8px">
+        <div class="row" style="padding:6px 0"><div class="row-body"><div class="row-sub mono">index.html</div></div><div class="row-sub">4.8 KB</div></div>
+        <div class="divider"></div>
+        <div class="row" style="padding:6px 0"><div class="row-body"><div class="row-sub mono">elfldr.elf</div></div><div class="row-sub">412 KB</div></div>
+        <div class="divider"></div>
+        <div class="row" style="padding:6px 0"><div class="row-body"><div class="row-sub mono">js/app.js</div></div><div class="row-sub">96 KB</div></div>
+      </div>
       <div style="display:flex;gap:8px">
         <button class="pill-btn" style="flex:1" onclick="toast('更新缓存')">更新缓存</button>
         <button class="pill-btn ghost" onclick="toast('二次确认：清除缓存')">清除缓存</button>
@@ -787,11 +776,15 @@ body {
         </div>
         <div class="row-body">
           <div class="row-title" id="serverStatus">本机服务已启动</div>
+          <div class="row-sub" id="serverMeta">端口 8080 · 局域网地址</div>
         </div>
         <button class="pill-btn ghost" id="serverToggle" onclick="toggleServer()">停止</button>
       </div>
       <div class="url-box" id="serverUrl">http://192.168.1.8:8080/</div>
-      <button class="primary-btn" onclick="toast('已复制破解地址')">复制地址</button>
+      <div style="display:flex;gap:8px">
+        <button class="primary-btn" style="flex:1" onclick="toast('已复制破解地址')">复制地址</button>
+        <button class="pill-btn ghost" onclick="openSheet('ports')">端口配置</button>
+      </div>
     </div>
   </div>
 
@@ -812,6 +805,20 @@ body {
     </div>
   </div>
 
+  <!-- 弹层：主机配置 -->
+  <div class="sheet-mask" id="sheet-host" onclick="if(event.target===this)closeSheets()">
+    <div class="sheet">
+      <div class="handle"></div>
+      <div class="sheet-head"><div class="sheet-title">主机配置</div>
+        <button class="icon-btn" style="width:32px;height:32px" onclick="closeSheets()" aria-label="关闭">✕</button>
+      </div>
+      <div class="field"><label>主机 IP</label><input id="hostIpInput" value="192.168.1.26" placeholder="例如 192.168.1.26"></div>
+      <div class="field"><label>显示名称</label><input id="hostNameInput" value="客厅 PS5" placeholder="可选"></div>
+      <div class="field"><label>MAC 地址（唤醒用）</label><input id="hostMacInput" value="24:A4:3C:18:9F:2B" placeholder="XX:XX:XX:XX:XX:XX"></div>
+      <button class="primary-btn" onclick="saveHost()">保存</button>
+    </div>
+  </div>
+
   <!-- 弹层：端口配置 -->
   <div class="sheet-mask" id="sheet-ports" onclick="if(event.target===this)closeSheets()">
     <div class="sheet">
@@ -820,8 +827,6 @@ body {
         <button class="icon-btn" style="width:32px;height:32px" onclick="closeSheets()" aria-label="关闭">✕</button>
       </div>
       <div class="grid-2">
-        <div class="field"><label>面板端口 8084</label><input value="8084"></div>
-        <div class="field"><label>面板端口 5055</label><input value="5055"></div>
         <div class="field"><label>elfldr 端口</label><input value="9021"></div>
         <div class="field"><label>手机本机服务端口</label><input value="8080"></div>
       </div>
@@ -861,17 +866,17 @@ body {
 </div>
 
 <div class="stage-caption">
-  <b>层级：</b>S15 一级工具 Tab（可扩展网格）→「仓库与下载 / 仓库配置」通用能力，与「PS5 工具」并列；S16 二级 PS5 工具 → S17/S18/S22/S23 三级具体工具。页面不放提示说明文案。
-  <b>面板探测：</b>内置常用工具端口目录仅供探测，扫描到才显示名称与地址；自定义入口同样仅在命中时展示，不手输 IP。
-  <b>下载与发送：</b>S20 逐库设置「监控 / 可下载」双开关；S19 下载 Release 全部文件到手机并在「已下载」查看；S22 从已下载或手机文件发到 elfldr（不做通用面板上传）；S23 仅缓存卡片含「更新缓存」。
+  <b>层级：</b>S15 一级工具 Tab（可扩展网格，不重复标题）→「仓库与下载 / 仓库配置」通用能力，与「PS5 工具」并列；S16 二级 PS5 工具（主机配置 + 唤醒）→ S17/S18/S19/S20/S21/S22 三级具体工具。页面不放提示说明文案。
+  <b>面板探测：</b>内置常用工具端口目录仅供探测，探测在线才显示名称与地址；自定义入口同样仅在命中时展示；已配置主机时进入面板页自动探测。
+  <b>主机与下载：</b>主机信息在弹层手动填写 IP / 名称 / MAC，配置 MAC 后可 Wake-on-LAN 唤醒；S19 逐库设置「监控 / 可下载」双开关；S18/S20 默认只展示最新 Release、可切换历史版本，下载进入后台队列可取消 / 重试；S21 从已下载或手机文件发到 elfldr（不做通用面板上传）；S22 可展开查看缓存文件，服务显示局域网地址且端口可配置。
 </div>
 
 </div>
 
 <script>
-const titles = { s16: 'PS5 工具', s17: '扫描本地主机', s18: 'Web 管理面板', s19: '仓库与下载', s20: '仓库配置', s21: 'Release 文件列表', s22: '发送 payload', s23: '离线破解网页' };
-const subActions = { s16: '端口', s17: '端口', s18: '端口', s19: '', s20: '', s21: '', s22: '', s23: '' };
-let current = 's15', toastTimer = null, serverOn = true, probed = false, selectedHost = 1, scanTimer = null;
+const titles = { s16: 'PS5 工具', s18: 'Web 管理面板', s19: '仓库与下载', s20: '仓库配置', s21: 'Release 文件列表', s22: '发送 payload', s23: '离线破解网页' };
+const subActions = { s16: '端口', s18: '端口', s19: '', s20: '', s21: '', s22: '', s23: '' };
+let current = 's15', toastTimer = null, serverOn = true, probed = false, cacheExpanded = false;
 
 function go(id) {
   current = id;
@@ -886,11 +891,12 @@ function go(id) {
     document.getElementById('subAction').textContent = subActions[id];
     document.getElementById('subAction').style.display = subActions[id] ? '' : 'none';
   }
+  if (id === 's18') autoProbe();
   closeSheets();
 }
 function back() { go(current === 's16' ? 's15' : 's16'); }
 function topAction() {
-  if (current === 's16' || current === 's17' || current === 's18') openSheet('ports');
+  if (current === 's16' || current === 's18') openSheet('ports');
 }
 function switchTab(btn, name) {
   btn.parentElement.querySelectorAll('.repo-chip').forEach(c => c.classList.remove('active'));
@@ -934,38 +940,33 @@ function selectOnly(el) {
   el.parentElement.querySelectorAll('.repo-chip').forEach(c => c.classList.remove('active'));
   el.classList.add('active');
 }
-function rescan() {
-  clearTimeout(scanTimer);
-  document.getElementById('scanStatus').innerHTML =
-    '<span class="spinner"></span><div class="row-body"><div class="row-title" style="font-size:13px">正在扫描本地主机…</div>' +
-    '<div class="row-sub" style="margin-top:1px">UDP 9302 广播</div></div><button class="pill-btn ghost" onclick="rescan()">扫描</button>';
-  scanTimer = setTimeout(() => {
-    document.getElementById('scanStatus').innerHTML =
-      '<span class="dot"></span><div class="row-body"><div class="row-title" style="font-size:13px">扫描完成 · 发现 2 台 PS5</div>' +
-      '<div class="row-sub" style="margin-top:1px">UDP 9302 · 常用工具端口与自定义端口</div></div>' +
-      '<button class="pill-btn ghost" onclick="rescan()">扫描</button>';
-    toast('扫描完成');
-  }, 900);
+function toggleCacheFiles() {
+  cacheExpanded = !cacheExpanded;
+  document.getElementById('cacheFiles').style.display = cacheExpanded ? 'block' : 'none';
+  document.getElementById('cacheFilesToggle').textContent = (cacheExpanded ? '收起文件（26）' : '查看文件（26）');
 }
-function selectHost(ip, services, idx) {
-  selectedHost = idx;
-  document.getElementById('selectBtn1').textContent = idx === 1 ? '已选择' : '选择';
-  document.getElementById('selectBtn1').className = idx === 1 ? 'pill-btn' : 'pill-btn ghost';
-  document.getElementById('selectBtn2').textContent = idx === 2 ? '已选择' : '选择';
-  document.getElementById('selectBtn2').className = idx === 2 ? 'pill-btn' : 'pill-btn ghost';
-  document.getElementById('hostSummary').textContent = ip + ' · 已发现';
-  document.getElementById('hostServices').textContent = services;
+function saveHost() {
+  const ip = document.getElementById('hostIpInput').value.trim();
+  const mac = document.getElementById('hostMacInput').value.trim().toUpperCase();
+  document.getElementById('hostSummary').textContent = ip + ' · ' + (mac || '未填写 MAC');
   document.getElementById('panelIp').textContent = ip;
-  document.getElementById('discoveredUrl1').textContent = 'http://' + ip + ':8084/';
-  document.getElementById('discoveredUrl2').textContent = 'http://' + ip + ':5055/';
-  document.getElementById('customUrl1').textContent = 'http://' + ip + ':9090/tools';
-  go('s16');
+  ['discoveredUrl1','discoveredUrl2','customUrl1'].forEach((id, i) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = el.textContent.replace(/http://////[^:]+/, 'http://' + ip);
+  });
+  closeSheets();
+  toast('主机配置已保存');
 }
 function probe() {
   probed = !probed;
   document.getElementById('probeDot').classList.toggle('off', !probed);
   document.getElementById('probeText').textContent = probed
     ? '在线 · 面板已响应 v1.4.2' : '连接失败';
+}
+function autoProbe() {
+  probed = true;
+  document.getElementById('probeDot').classList.remove('off');
+  document.getElementById('probeText').textContent = '在线 · 面板已响应 v1.4.2';
 }
 function toggleServer() {
   serverOn = !serverOn;

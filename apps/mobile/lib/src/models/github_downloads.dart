@@ -27,6 +27,33 @@ class ReleaseAsset {
   }
 }
 
+/// 一个 Release 及其全部可下载文件；页面默认只展示最新一个。
+class ReleaseGroup {
+  const ReleaseGroup({
+    required this.tag,
+    required this.title,
+    required this.publishedAt,
+    required this.assets,
+  });
+
+  final String tag;
+  final String title;
+  final String publishedAt;
+  final List<ReleaseAsset> assets;
+
+  /// 界面展示名：标题为空时退回 tag。
+  String get displayName => title.trim().isEmpty ? tag : title.trim();
+
+  /// 简短的发布时间（仅日期部分）。
+  String get dateLabel {
+    final parsed = DateTime.tryParse(publishedAt);
+    if (parsed == null) return publishedAt;
+    final local = parsed.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${local.year}-${two(local.month)}-${two(local.day)}';
+  }
+}
+
 /// 已保存到手机本地的文件（来自 Release 下载或手机导入）。
 class DownloadedFile {
   const DownloadedFile({

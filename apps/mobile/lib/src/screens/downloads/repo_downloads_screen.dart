@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/routes.dart';
 import '../../models/github_downloads.dart';
+import '../../providers/download_manager_provider.dart';
 import '../../providers/downloaded_files_provider.dart';
 import '../../providers/release_watch_provider.dart';
 import '../../theme/app_theme.dart';
@@ -38,6 +39,7 @@ class _RepoDownloadsScreenState extends ConsumerState<RepoDownloadsScreen> {
         const ReleaseWatchState();
     final repos = state.downloadableWatches;
     final files = ref.watch(downloadedFilesProvider).valueOrNull ?? const [];
+    final tasks = ref.watch(downloadTasksProvider);
 
     return Scaffold(
       backgroundColor: palette.background,
@@ -73,6 +75,21 @@ class _RepoDownloadsScreenState extends ConsumerState<RepoDownloadsScreen> {
               ],
             ),
             const SizedBox(height: AppSpacing.md),
+            if (tasks.isNotEmpty) ...[
+              for (final task in tasks) ...[
+                ActiveDownloadTile(
+                  task: task,
+                  onCancel: () =>
+                      ref.read(downloadTasksProvider.notifier).cancel(task.id),
+                  onRetry: () =>
+                      ref.read(downloadTasksProvider.notifier).retry(task),
+                  onDismiss: () =>
+                      ref.read(downloadTasksProvider.notifier).dismiss(task.id),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+              ],
+              const SizedBox(height: AppSpacing.xs),
+            ],
             if (!_filesTab) ...[
               if (repos.isEmpty)
                 EmptyState(

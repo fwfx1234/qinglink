@@ -32,15 +32,23 @@ class _Ps5PanelsScreenState extends ConsumerState<Ps5PanelsScreen> {
   List<int>? _onlinePorts;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final config =
+          ref.read(ps5ToolsConfigProvider).valueOrNull ??
+          const Ps5ToolsConfig();
+      if (config.hasHost) _probe();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final config =
         ref.watch(ps5ToolsConfigProvider).valueOrNull ?? const Ps5ToolsConfig();
-    final scan = ref.watch(ps5ScanProvider);
-    final host = scan.hosts
-        .where((item) => item.ip == config.selectedHostIp)
-        .firstOrNull;
-    final online = _onlinePorts ?? host?.onlinePorts ?? const <int>[];
+    final online = _onlinePorts ?? const <int>[];
 
     return Scaffold(
       backgroundColor: palette.background,
@@ -59,7 +67,7 @@ class _Ps5PanelsScreenState extends ConsumerState<Ps5PanelsScreen> {
               busy: _probing,
               online: online.isNotEmpty,
               title:
-                  'PS5 · ${config.hasHost ? config.selectedHostIp : '未选择主机'}',
+                  'PS5 · ${config.hasHost ? config.selectedHostIp : '未配置主机'}',
               subtitle: _statusText,
               action: SecondaryButton(
                 label: '探测',

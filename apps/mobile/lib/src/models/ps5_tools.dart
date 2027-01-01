@@ -1,15 +1,16 @@
 /// PS5 局域网工具的数据模型。
 ///
-/// 配置与扫描结果均为本地数据，不依赖 PC 配对；持久化落在 `SharedPreferences`。
+/// 配置均为本地数据，不依赖 PC 配对；持久化落在 `SharedPreferences`。
 library;
 
-/// PS5 工具配置（仅存端口与选中的扫描主机，不设手输 IP 入口）。
+/// PS5 工具配置（端口与手动填写的主机，不依赖局域网扫描）。
 class Ps5ToolsConfig {
   const Ps5ToolsConfig({
     this.elfldrPort = 9021,
     this.localPort = 8080,
     this.selectedHostIp = '',
     this.selectedHostName = '',
+    this.selectedHostMac = '',
     this.customPanels = const [],
   });
 
@@ -19,6 +20,7 @@ class Ps5ToolsConfig {
       localPort: (json['localPort'] as num?)?.toInt() ?? 8080,
       selectedHostIp: json['selectedHostIp'] as String? ?? '',
       selectedHostName: json['selectedHostName'] as String? ?? '',
+      selectedHostMac: json['selectedHostMac'] as String? ?? '',
       customPanels:
           (json['customPanels'] as List?)
               ?.whereType<Map<String, dynamic>>()
@@ -32,15 +34,22 @@ class Ps5ToolsConfig {
   final int localPort;
   final String selectedHostIp;
   final String selectedHostName;
+
+  /// 主机网卡 MAC（`AA:BB:CC:DD:EE:FF`），用于发送 Wake-on-LAN 唤醒封包。
+  final String selectedHostMac;
   final List<Ps5CustomPanel> customPanels;
 
   bool get hasHost => selectedHostIp.isNotEmpty;
+
+  /// 已选主机且填写了 MAC，才能唤醒。
+  bool get canWake => hasHost && selectedHostMac.isNotEmpty;
 
   Map<String, dynamic> toJson() => {
     'elfldrPort': elfldrPort,
     'localPort': localPort,
     'selectedHostIp': selectedHostIp,
     'selectedHostName': selectedHostName,
+    'selectedHostMac': selectedHostMac,
     'customPanels': customPanels.map((e) => e.toJson()).toList(),
   };
 
@@ -49,6 +58,7 @@ class Ps5ToolsConfig {
     int? localPort,
     String? selectedHostIp,
     String? selectedHostName,
+    String? selectedHostMac,
     List<Ps5CustomPanel>? customPanels,
   }) {
     return Ps5ToolsConfig(
@@ -56,6 +66,7 @@ class Ps5ToolsConfig {
       localPort: localPort ?? this.localPort,
       selectedHostIp: selectedHostIp ?? this.selectedHostIp,
       selectedHostName: selectedHostName ?? this.selectedHostName,
+      selectedHostMac: selectedHostMac ?? this.selectedHostMac,
       customPanels: customPanels ?? this.customPanels,
     );
   }
@@ -87,31 +98,21 @@ class Ps5CustomPanel {
   Map<String, dynamic> toJson() => {'name': name, 'port': port, 'path': path};
 }
 
-/// 局域网扫描发现的 PS5 主机。
-class Ps5Host {
-  const Ps5Host({
-    required this.ip,
-    this.hostId = '',
-    this.hostName = '',
-    this.ready = true,
-    this.onlinePorts = const [],
-  });
+/// 缓存目录中的单个文件。
+class ElNinoCachedFile {
+  const ElNinoCachedFile({required this.path, required this.sizeBytes});
 
-  final String ip;
-  final String hostId;
-  final String hostName;
-  final bool ready;
-  final List<int> onlinePorts;
+  factory ElNinoCachedFile.fromJson(Map<String, dynamic> json) =>
+      ElNinoCachedFile(
+        path: json['path'] as String? ?? '',
+        sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
+      );
 
-  String get displayName {
-    if (hostName.isNotEmpty) return hostName;
-    if (hostId.length >= 4) {
-      return 'PS5 · ${hostId.substring(hostId.length - 4)}';
-    }
-    return 'PS5';
-  }
+  /// 相对缓存根目录的路径，例如 `index.html`、`src/main.js`。
+  final String path;
+  final int sizeBytes;
 
-  String get statusLabel => ready ? '就绪' : '待机';
+  Map<String, dynamic> toJson() => {'path': path, 'sizeBytes': sizeBytes};
 }
 
 /// ElNino 破解网页缓存信息。
@@ -121,6 +122,7 @@ class ElNinoCacheInfo {
     required this.totalBytes,
     required this.cachedAt,
     this.commitSha = '',
+    this.files = const [],
   });
 
   factory ElNinoCacheInfo.fromJson(Map<String, dynamic> json) =>
@@ -129,6 +131,12 @@ class ElNinoCacheInfo {
         totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
         cachedAt: json['cachedAt'] as String? ?? '',
         commitSha: json['commitSha'] as String? ?? '',
+        files:
+            (json['files'] as List?)
+                ?.whereType<Map<String, dynamic>>()
+                .map(ElNinoCachedFile.fromJson)
+                .toList() ??
+            const [],
       );
 
   final int fileCount;
@@ -136,10 +144,14 @@ class ElNinoCacheInfo {
   final String cachedAt;
   final String commitSha;
 
+  /// 缓存的具体文件清单（路径与大小），用于在界面展开查看。
+  final List<ElNinoCachedFile> files;
+
   Map<String, dynamic> toJson() => {
     'fileCount': fileCount,
     'totalBytes': totalBytes,
     'cachedAt': cachedAt,
     'commitSha': commitSha,
+    'files': files.map((file) => file.toJson()).toList(),
   };
 }

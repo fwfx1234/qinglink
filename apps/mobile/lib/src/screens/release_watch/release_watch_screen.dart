@@ -100,7 +100,7 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
               ),
               const SizedBox(height: AppSpacing.lg),
               Text(
-                '默认走 gh-proxy 国内加速通道，也可在设置里改用自定义镜像。'
+                '默认走内置国内加速节点，也可在设置里改用自定义镜像。'
                 '下拉刷新或点击顶部「全部检查」会立即检查全部仓库，并在每个列表项更新上次检查时间；'
                 '仅监测公开仓库的 Release 元信息，首次添加记录当前版本为基线。',
                 style: AppText.meta.copyWith(color: palette.textSubtle),
@@ -135,7 +135,9 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
     );
     if (updated == null || !context.mounted) return;
     try {
-      await ref.read(releaseWatchProvider.notifier).updateSettings(
+      await ref
+          .read(releaseWatchProvider.notifier)
+          .updateSettings(
             intervalHours: updated.intervalHours,
             channel: updated.channel,
             customPrefix: updated.customPrefix,
@@ -185,10 +187,12 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
       if (mounted) setState(() => _checkingRepoId = null);
     }
     if (!context.mounted) return;
-    final updated = ref.read(releaseWatchProvider).valueOrNull?.watches.firstWhere(
-          (item) => item.id == repo.id,
-          orElse: () => repo,
-        ) ??
+    final updated =
+        ref
+            .read(releaseWatchProvider)
+            .valueOrNull
+            ?.watches
+            .firstWhere((item) => item.id == repo.id, orElse: () => repo) ??
         repo;
     if (failure != null || updated.lastError.isNotEmpty) {
       context.showErrorSnackBar('检查失败：${failure ?? updated.lastError}');
@@ -211,7 +215,8 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
     await ref.read(releaseWatchProvider.notifier).checkAll(force: true);
     if (!context.mounted) return;
     final state = ref.read(releaseWatchProvider).valueOrNull;
-    final failed = state?.monitoredWatches
+    final failed =
+        state?.monitoredWatches
             .where((item) => item.lastError.isNotEmpty)
             .length ??
         0;
@@ -232,7 +237,8 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
     WidgetRef ref,
     WatchedRepo repo,
   ) async {
-    if (!await confirmRemoveReleaseWatch(context, repo.slug) || !context.mounted) {
+    if (!await confirmRemoveReleaseWatch(context, repo.slug) ||
+        !context.mounted) {
       return;
     }
     await ref.read(releaseWatchProvider.notifier).removeRepo(repo.id);
@@ -276,8 +282,9 @@ class _TopBar extends StatelessWidget {
                   '版本更新监控',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style:
-                      AppText.sectionTitle.copyWith(color: palette.textPrimary),
+                  style: AppText.sectionTitle.copyWith(
+                    color: palette.textPrimary,
+                  ),
                 ),
               ),
               if (checking) ...[
@@ -323,10 +330,7 @@ class _TopBar extends StatelessWidget {
 }
 
 class _StatusSummary extends StatelessWidget {
-  const _StatusSummary({
-    required this.state,
-    required this.onSettings,
-  });
+  const _StatusSummary({required this.state, required this.onSettings});
 
   final ReleaseWatchState state;
   final VoidCallback onSettings;

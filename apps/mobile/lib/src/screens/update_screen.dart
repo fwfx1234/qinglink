@@ -69,7 +69,8 @@ class UpdateScreen extends ConsumerWidget {
     AppPalette palette,
   ) {
     final release = state.release;
-    final downloaded = state.phase == UpdatePhase.downloading ||
+    final downloaded =
+        state.phase == UpdatePhase.downloading ||
         state.phase == UpdatePhase.ready;
 
     return [
@@ -119,7 +120,7 @@ class UpdateScreen extends ConsumerWidget {
       ),
       const SizedBox(height: AppSpacing.md),
       Text(
-        '版本以本项目的 GitHub Release 为准，检查更新与下载默认走 gh-proxy 国内加速；'
+        '版本以本项目的 GitHub Release 为准，检查更新与下载默认走内置国内加速节点；'
         'Gitee 仅在镜像版本号与主仓库完全一致时作为加速渠道。'
         '可在「下载加速设置」里改用自定义镜像或直连，失败自动回退。'
         '下载完成后会依次核对字节数、SHA256、包名、版本号与签名指纹，'
@@ -139,42 +140,42 @@ class UpdateScreen extends ConsumerWidget {
 
     return switch (state.phase) {
       UpdatePhase.checking => const PrimaryButton(
-          label: '正在检查…',
-          busy: true,
-          expand: true,
-        ),
+        label: '正在检查…',
+        busy: true,
+        expand: true,
+      ),
       UpdatePhase.downloading => PrimaryButton(
-          label: '正在下载 ${state.progress}%',
-          icon: Icons.downloading_rounded,
-          expand: true,
-        ),
+        label: '正在下载 ${state.progress}%',
+        icon: Icons.downloading_rounded,
+        expand: true,
+      ),
       UpdatePhase.ready => PrimaryButton(
-          label: '安装更新',
-          icon: Icons.install_mobile_rounded,
-          expand: true,
-          onPressed: () => _install(context, ref),
-        ),
+        label: '安装更新',
+        icon: Icons.install_mobile_rounded,
+        expand: true,
+        onPressed: () => _install(context, ref),
+      ),
       UpdatePhase.available when state.canInstall => PrimaryButton(
-          label: '下载更新',
-          icon: Icons.download_rounded,
-          expand: true,
-          onPressed: notifier.download,
-        ),
+        label: '下载更新',
+        icon: Icons.download_rounded,
+        expand: true,
+        onPressed: notifier.download,
+      ),
       UpdatePhase.available => PrimaryButton(
-          label: '前往发布页',
-          icon: Icons.open_in_new_rounded,
-          expand: true,
-          onPressed: () {
-            final url = state.release?.htmlUrl ?? '';
-            if (url.isNotEmpty) _openUrl(url, context);
-          },
-        ),
+        label: '前往发布页',
+        icon: Icons.open_in_new_rounded,
+        expand: true,
+        onPressed: () {
+          final url = state.release?.htmlUrl ?? '';
+          if (url.isNotEmpty) _openUrl(url, context);
+        },
+      ),
       _ => PrimaryButton(
-          label: '检查更新',
-          icon: Icons.refresh_rounded,
-          expand: true,
-          onPressed: notifier.check,
-        ),
+        label: '检查更新',
+        icon: Icons.refresh_rounded,
+        expand: true,
+        onPressed: notifier.check,
+      ),
     };
   }
 
@@ -209,7 +210,9 @@ class UpdateScreen extends ConsumerWidget {
       showInterval: false,
     );
     if (updated == null || !context.mounted) return;
-    await ref.read(releaseWatchProvider.notifier).updateSettings(
+    await ref
+        .read(releaseWatchProvider.notifier)
+        .updateSettings(
           channel: updated.channel,
           customPrefix: updated.customPrefix,
         );

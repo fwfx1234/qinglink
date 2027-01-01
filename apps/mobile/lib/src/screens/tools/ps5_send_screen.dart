@@ -62,7 +62,7 @@ class _Ps5SendScreenState extends ConsumerState<Ps5SendScreen> {
                   const SubTopBar(title: '发送 payload'),
                   StatusStrip(
                     title:
-                        'PS5 · ${config.hasHost ? config.selectedHostIp : '未选择主机'}',
+                        'PS5 · ${config.hasHost ? config.selectedHostIp : '未配置主机'}',
                     online: config.hasHost,
                   ),
                   const SizedBox(height: AppSpacing.md),

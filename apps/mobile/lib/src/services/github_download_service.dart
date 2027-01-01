@@ -1,9 +1,11 @@
 /// GitHub Release 任意文件下载、手机本地文件导入与本地列表持久化。
 ///
 /// 与「版本更新监控」共享仓库配置与加速通道；下载只保存到手机私有目录，
-/// 不涉及 PS5 或 PC 配对。
+/// 不涉及 PS5 或 PC 配对。下载采用流式写盘，逐块回报进度并支持取消；
+/// 先写 `.part` 临时文件，校验 SHA-256 通过后才替换正式文件。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +17,23 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/github_downloads.dart';
 import '../models/release_watch.dart';
 import 'github_accel.dart';
+
+/// 下载被用户取消时抛出。
+class DownloadCancelledException implements Exception {
+  const DownloadCancelledException();
+
+  @override
+  String toString() => '已取消下载';
+}
+
+/// 下载取消令牌：置位后流式读取在下个分块处中止并清理临时文件。
+class DownloadCancelToken {
+  bool _cancelled = false;
+
+  bool get cancelled => _cancelled;
+
+  void cancel() => _cancelled = true;
+}
 
 /// 手机本地下载服务。
 class GithubDownloadService {
@@ -62,8 +81,11 @@ class GithubDownloadService {
     );
   }
 
-  /// 查询指定仓库最近 [releaseCount] 个 Release 中的全部文件资产。
-  static Future<List<ReleaseAsset>> fetchAssets(
+  /// 查询指定仓库最近 [releaseCount] 个 Release 及其全部文件资产。
+  ///
+  /// 返回按 GitHub 返回顺序（最新在前）的 Release 列表，不跨版本去重，
+  /// 由页面默认只展示第一个（最新）版本，并允许切到历史版本。
+  static Future<List<ReleaseGroup>> fetchReleases(
     String repo,
     ReleaseWatchSettings accel, {
     int releaseCount = 10,
@@ -91,11 +113,11 @@ class GithubDownloadService {
           lastError = Exception('GitHub 返回 ${response.statusCode}');
           continue;
         }
-        final decoded = jsonDecode(response.body);
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
         if (decoded is! List) {
           throw const FormatException('Release 响应格式异常');
         }
-        return _parseAssets(decoded);
+        return _parseReleases(decoded);
       } catch (error) {
         lastError = error;
       }
@@ -103,21 +125,22 @@ class GithubDownloadService {
     throw lastError ?? const HttpException('无法获取 Release 列表');
   }
 
-  /// 解析 Release JSON 中的全部文件资产；同名文件按最近 Release 去重。
-  static List<ReleaseAsset> _parseAssets(List<dynamic> releases) {
-    final assets = <ReleaseAsset>[];
-    final seen = <String>{};
+  /// 解析 Release JSON 为按版本分组的列表；没有可下载文件的版本不展示。
+  static List<ReleaseGroup> _parseReleases(List<dynamic> releases) {
+    final groups = <ReleaseGroup>[];
     for (final release in releases) {
       if (release is! Map<String, dynamic>) continue;
       final tag = release['tag_name'] as String? ?? '';
+      final title = release['name'] as String? ?? '';
       final published = release['published_at'] as String? ?? '';
       final list = release['assets'];
       if (list is! List) continue;
+      final assets = <ReleaseAsset>[];
       for (final item in list) {
         if (item is! Map<String, dynamic>) continue;
         final name = item['name'] as String? ?? '';
         final url = item['browser_download_url'] as String? ?? '';
-        if (name.isEmpty || url.isEmpty || !seen.add(name)) continue;
+        if (name.isEmpty || url.isEmpty) continue;
         assets.add(
           ReleaseAsset(
             name: name,
@@ -129,8 +152,18 @@ class GithubDownloadService {
           ),
         );
       }
+      if (assets.isNotEmpty) {
+        groups.add(
+          ReleaseGroup(
+            tag: tag,
+            title: title,
+            publishedAt: published,
+            assets: assets,
+          ),
+        );
+      }
     }
-    return assets;
+    return groups;
   }
 
   /// 从手机文件系统导入一个文件到应用私有目录并计算完整 SHA-256。
@@ -167,50 +200,118 @@ class GithubDownloadService {
     );
   }
 
-  /// 下载单个 Release 文件并计算完整 SHA-256。
+  /// 流式下载单个 Release 文件，边写盘边回报进度，并计算完整 SHA-256。
   ///
-  /// Release API 提供 `digest` 时先做完整性比对，不符则不落盘。
+  /// 候选线路依次为全部内置加速节点与直连；单条线路失败自动回退下一条。
+  /// Release 声明了 `digest` 时必须匹配，否则删除临时文件不落盘。
   static Future<DownloadedFile> downloadAsset({
     required ReleaseAsset asset,
     required ReleaseWatchSettings accel,
+    void Function(int received, int total)? onProgress,
+    DownloadCancelToken? cancelToken,
   }) async {
     final dir = await downloadDir();
     final safeName = asset.name.replaceAll(RegExp(r'[/\\]'), '_');
-    final file = File('${dir.path}/$safeName');
+    final target = File('${dir.path}/$safeName');
+    final part = File('${dir.path}/$safeName.part');
     final candidates = GithubAccel.candidates(asset.downloadUrl, accel);
-    Object? lastError;
-    List<int>? bytes;
+    final errors = <String>[];
     for (final url in candidates) {
+      if (cancelToken?.cancelled ?? false) {
+        throw const DownloadCancelledException();
+      }
       try {
-        final response = await http
-            .get(Uri.parse(url))
-            .timeout(const Duration(seconds: 25));
-        if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
-          bytes = response.bodyBytes;
-          break;
+        final result = await _downloadFrom(
+          url: url,
+          asset: asset,
+          part: part,
+          onProgress: onProgress,
+          cancelToken: cancelToken,
+        );
+        if (target.existsSync()) await target.delete();
+        await part.rename(target.path);
+        return DownloadedFile(
+          fileName: safeName,
+          path: target.path,
+          sizeBytes: result.bytes,
+          sha256: result.sha256,
+          tag: asset.tag,
+          downloadedAt: DateTime.now().toIso8601String(),
+        );
+      } on DownloadCancelledException {
+        if (part.existsSync()) {
+          try {
+            await part.delete();
+          } catch (_) {}
         }
-        lastError = HttpException('HTTP ${response.statusCode}');
+        rethrow;
       } catch (error) {
-        lastError = error;
+        errors.add('${Uri.tryParse(url)?.host ?? url}：$error');
+        if (part.existsSync()) {
+          try {
+            await part.delete();
+          } catch (_) {}
+        }
       }
     }
-    if (bytes == null) {
-      throw lastError ?? const HttpException('下载失败');
-    }
-
-    final sha = sha256.convert(bytes).toString();
-    final expected = asset.digest.replaceFirst(RegExp(r'^sha256:'), '');
-    if (expected.isNotEmpty && expected.toLowerCase() != sha) {
-      throw const HttpException('SHA-256 与 Release 声明不符');
-    }
-    await file.writeAsBytes(bytes);
-    return DownloadedFile(
-      fileName: safeName,
-      path: file.path,
-      sizeBytes: bytes.length,
-      sha256: sha,
-      tag: asset.tag,
-      downloadedAt: DateTime.now().toIso8601String(),
+    throw HttpException(
+      errors.isEmpty ? '下载失败' : '所有线路均下载失败（${errors.take(2).join('；')}）',
     );
+  }
+
+  /// 从单条线路下载到 `.part` 并校验摘要；失败抛异常由调用方回退下一条。
+  static Future<({int bytes, String sha256})> _downloadFrom({
+    required String url,
+    required ReleaseAsset asset,
+    required File part,
+    void Function(int received, int total)? onProgress,
+    DownloadCancelToken? cancelToken,
+  }) async {
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', Uri.parse(url));
+      request.headers['User-Agent'] = 'QingLink-Mobile';
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        await response.stream.drain<void>().catchError((_) {});
+        throw HttpException('HTTP ${response.statusCode}');
+      }
+      final headerTotal = response.contentLength ?? 0;
+      final total = headerTotal > 0 ? headerTotal : asset.size;
+      final sink = part.openWrite();
+      var received = 0;
+      var lastReport = 0;
+      try {
+        await for (final chunk in response.stream.timeout(
+          const Duration(seconds: 30),
+        )) {
+          if (cancelToken?.cancelled ?? false) {
+            throw const DownloadCancelledException();
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastReport >= 150 || (total > 0 && received >= total)) {
+            lastReport = now;
+            onProgress?.call(received, total > 0 ? total : received);
+          }
+        }
+        await sink.flush();
+      } finally {
+        await sink.close();
+      }
+      if (received <= 0) throw const HttpException('下载内容为空');
+      onProgress?.call(received, total > 0 ? total : received);
+      final sha = (await sha256.bind(part.openRead()).first).toString();
+      final expected = asset.digest.replaceFirst(RegExp(r'^sha256:'), '');
+      if (expected.isNotEmpty && expected.toLowerCase() != sha) {
+        throw const HttpException('SHA-256 与 Release 声明不符');
+      }
+      return (bytes: received, sha256: sha);
+    } finally {
+      client.close();
+    }
   }
 }

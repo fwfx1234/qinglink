@@ -1,6 +1,7 @@
-/// PS5 工具二级页：扫描到的主机摘要与四个具体工具入口。
+/// PS5 工具二级页：手动配置的主机摘要、唤醒与三个具体工具入口。
 ///
-/// 三级收纳的中间层；进入时自动扫描一次局域网主机，配置仅存手机本地。
+/// 三级收纳的中间层；主机不再通过局域网扫描获取，由用户在主机配置弹层中填写
+/// IP / 名称 / MAC，配置仅存手机本地。
 library;
 
 import 'package:flutter/material.dart';
@@ -11,10 +12,12 @@ import '../../app/routes.dart';
 import '../../models/ps5_tools.dart';
 import '../../providers/downloaded_files_provider.dart';
 import '../../providers/ps5_tools_provider.dart';
-import '../../services/ps5_port_catalog.dart';
+import '../../services/ps5_wake_service.dart';
 import '../../theme/app_theme.dart';
+import '../../utils/snackbar_extension.dart';
 import '../../widgets/app_ui.dart';
 import '../common/sub_page_widgets.dart';
+import 'ps5_host_sheet.dart';
 import 'ps5_port_sheet.dart';
 
 /// PS5 工具二级页面。
@@ -26,12 +29,42 @@ class Ps5ToolsScreen extends ConsumerStatefulWidget {
 }
 
 class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) ref.read(ps5ScanProvider.notifier).scan();
-    });
+  bool _waking = false;
+
+  Future<void> _editHost(Ps5ToolsConfig config) async {
+    final input = await showPs5HostSheet(
+      context,
+      ip: config.selectedHostIp,
+      name: config.selectedHostName,
+      mac: config.selectedHostMac,
+    );
+    if (input == null) return;
+    await ref
+        .read(ps5ToolsConfigProvider.notifier)
+        .saveHost(ip: input.ip, name: input.name, mac: input.mac);
+    if (ref.read(ps5LocalServerProvider).running) {
+      await ref.read(ps5LocalServerProvider.notifier).restart();
+    }
+  }
+
+  Future<void> _wake(Ps5ToolsConfig config) async {
+    if (_waking) return;
+    if (!config.canWake || !Ps5WakeService.isValidMac(config.selectedHostMac)) {
+      await _editHost(config);
+      return;
+    }
+    setState(() => _waking = true);
+    try {
+      await Ps5WakeService.wake(
+        hostIp: config.selectedHostIp,
+        macAddress: config.selectedHostMac,
+      );
+      if (mounted) context.showSuccessSnackBar('已发送唤醒封包');
+    } catch (error) {
+      if (mounted) context.showErrorSnackBar('唤醒失败：$error');
+    } finally {
+      if (mounted) setState(() => _waking = false);
+    }
   }
 
   @override
@@ -39,16 +72,9 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
     final palette = context.palette;
     final config =
         ref.watch(ps5ToolsConfigProvider).valueOrNull ?? const Ps5ToolsConfig();
-    final scan = ref.watch(ps5ScanProvider);
     final downloads =
         ref.watch(downloadedFilesProvider).valueOrNull ?? const [];
     final cache = ref.watch(ps5CacheProvider).valueOrNull;
-    final host = scan.hosts
-        .where((item) => item.ip == config.selectedHostIp)
-        .firstOrNull;
-    final portText = host != null && host.onlinePorts.isNotEmpty
-        ? host.onlinePorts.map((p) => ps5PanelName(p, config)).join(' · ')
-        : '';
 
     return Scaffold(
       backgroundColor: palette.background,
@@ -64,29 +90,30 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
           children: [
             const SubTopBar(title: 'PS5 工具'),
             const SizedBox(height: AppSpacing.sm),
-            _HostCard(
-              config: config,
-              portText: portText,
-              scanning: scan.scanning,
-              onTap: () => context.push(AppRoutes.ps5Scan),
+            _HostCard(config: config, onTap: () => _editHost(config)),
+            const SizedBox(height: AppSpacing.md),
+            PrimaryButton(
+              label: config.canWake ? '唤醒 PS5' : '配置主机并唤醒',
+              icon: Icons.power_settings_new_rounded,
+              expand: true,
+              busy: _waking,
+              onPressed: _waking
+                  ? null
+                  : () {
+                      if (config.canWake) {
+                        _wake(config);
+                      } else {
+                        _editHost(config);
+                      }
+                    },
             ),
             const SizedBox(height: AppSpacing.lg),
             const SectionHeading(title: '管理入口'),
             ActionTile(
-              icon: Icons.radar_rounded,
-              color: palette.info,
-              title: '扫描本地主机',
-              subtitle: scan.hosts.isEmpty
-                  ? '发现局域网 PS5 主机'
-                  : '发现 ${scan.hosts.length} 台主机 · ${scan.stage}',
-              onTap: () => context.push(AppRoutes.ps5Scan),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            ActionTile(
               icon: Icons.dashboard_customize_rounded,
               color: palette.violet,
               title: 'Web 管理面板',
-              subtitle: '扫描到的常用面板 · 自定义入口',
+              subtitle: '探测常用面板 · 自定义入口',
               onTap: () => context.push(AppRoutes.ps5Panels),
             ),
             const SizedBox(height: AppSpacing.md),
@@ -116,8 +143,17 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
               expand: true,
               onPressed: () async {
                 final next = await showPs5PortSheet(context, config);
-                if (next != null) {
-                  await ref.read(ps5ToolsConfigProvider.notifier).save(next);
+                if (next == null) return;
+                await ref.read(ps5ToolsConfigProvider.notifier).save(next);
+                if (ref.read(ps5LocalServerProvider).running &&
+                    next.localPort != config.localPort) {
+                  try {
+                    await ref.read(ps5LocalServerProvider.notifier).restart();
+                  } catch (error) {
+                    if (context.mounted) {
+                      context.showErrorSnackBar('服务重启失败：$error');
+                    }
+                  }
                 }
               },
             ),
@@ -129,21 +165,19 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
 }
 
 class _HostCard extends StatelessWidget {
-  const _HostCard({
-    required this.config,
-    required this.portText,
-    required this.scanning,
-    required this.onTap,
-  });
+  const _HostCard({required this.config, required this.onTap});
 
   final Ps5ToolsConfig config;
-  final String portText;
-  final bool scanning;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final subtitle = !config.hasHost
+        ? '未配置主机'
+        : config.selectedHostMac.isEmpty
+        ? config.selectedHostIp
+        : '${config.selectedHostIp} · ${config.selectedHostMac}';
     return AppCard(
       radius: AppRadius.lg,
       onTap: onTap,
@@ -163,47 +197,31 @@ class _HostCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  config.hasHost ? config.selectedHostName : 'PS5 主机',
+                  config.hasHost && config.selectedHostName.isNotEmpty
+                      ? config.selectedHostName
+                      : (config.hasHost ? 'PS5 主机' : '选择 PS5 主机'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.cardTitle.copyWith(color: palette.textPrimary),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  config.hasHost ? config.selectedHostIp : '未发现主机',
-                  maxLines: 1,
+                  subtitle,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.meta.copyWith(
                     color: config.hasHost ? palette.brand : palette.textMuted,
                   ),
                 ),
-                if (config.hasHost) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    portText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.tiny.copyWith(color: palette.textSubtle),
-                  ),
-                ],
               ],
             ),
           ),
-          if (scanning)
-            SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: palette.brand,
-              ),
-            )
-          else
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
-              color: palette.textSubtle,
-            ),
+          const SizedBox(width: AppSpacing.sm),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 20,
+            color: palette.textSubtle,
+          ),
         ],
       ),
     );

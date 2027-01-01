@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../../models/release_watch.dart';
+import '../../services/github_accel.dart';
 import '../../services/github_release_parser.dart';
 
 /// 一次成功抓取的结果。
@@ -58,11 +59,6 @@ class GithubReleaseRepository {
   static const apiBase = 'https://api.github.com';
   static const githubBase = 'https://github.com';
 
-  /// gh-proxy 提供的 API 加速前缀（国内可直连）。
-  static const proxyApiBase = 'https://gh-proxy.org/https://api.github.com';
-  static const proxyCnApiBase = 'https://v6.gh-proxy.org/https://api.github.com';
-  static const proxyGithubBase = 'https://gh-proxy.org/https://github.com';
-
   final http.Client _client;
   final Duration timeout;
 
@@ -91,63 +87,74 @@ class GithubReleaseRepository {
       '$githubBase$atomPath',
       isAtom: true,
     );
-    final proxy = _ReleaseChannel('加速代理', '$proxyApiBase$apiPath');
-    final proxyCn = _ReleaseChannel('国内优选', '$proxyCnApiBase$apiPath');
-    final proxyAtom = _ReleaseChannel(
-      '加速代理 Atom',
-      '$proxyGithubBase$atomPath',
-      isAtom: true,
-    );
+    final proxies = _proxyChannels(apiPath, atomPath);
     _ReleaseChannel? custom;
     if (settings.customPrefix.trim().isNotEmpty) {
       final url = _customUrl(settings.customPrefix.trim(), apiPath);
-      if (url != null) custom = _ReleaseChannel('自定义镜像', url);
+      if (url != null) {
+        final label =
+            '自定义镜像 · ${GithubAccel.prefixLabel(settings.customPrefix)}';
+        custom = _ReleaseChannel(label, url);
+      }
     }
 
     return switch (settings.channel) {
       ReleaseWatchChannel.direct => [direct, directAtom],
-      ReleaseWatchChannel.proxy => [
-          proxy,
-          proxyCn,
-          proxyAtom,
-          directAtom,
-          direct,
-        ],
-      ReleaseWatchChannel.atom => [directAtom, proxyAtom],
+      ReleaseWatchChannel.proxy => [...proxies, directAtom, direct],
+      ReleaseWatchChannel.atom => [
+        directAtom,
+        ...proxies.where((c) => c.isAtom),
+      ],
       ReleaseWatchChannel.custom => custom == null ? [] : [custom],
       ReleaseWatchChannel.auto => _autoChannels(
-          preferred: settings.lastSuccessChannel,
-          direct: direct,
-          directAtom: directAtom,
-          proxy: proxy,
-          proxyCn: proxyCn,
-          proxyAtom: proxyAtom,
-          custom: custom,
-        ),
+        preferred: settings.lastSuccessChannel,
+        direct: direct,
+        directAtom: directAtom,
+        proxies: proxies,
+        custom: custom,
+      ),
     };
   }
 
-  /// 自动模式分两轮：先竞速「上次成功通道 + 直连」，失败再放开全部备用通道。
+  /// 按内置加速前缀生成 API 与 Atom 候选通道（每个节点一条 API、一条 Atom）。
+  List<_ReleaseChannel> _proxyChannels(String apiPath, String atomPath) {
+    final channels = <_ReleaseChannel>[];
+    for (final prefix in GithubAccel.proxyPrefixes) {
+      final label = GithubAccel.prefixLabel(prefix);
+      final api = GithubAccel.wrap(prefix, '$apiBase$apiPath');
+      if (api != null) {
+        channels.add(_ReleaseChannel('加速代理 · $label', api));
+      }
+    }
+    for (final prefix in GithubAccel.proxyPrefixes) {
+      final label = GithubAccel.prefixLabel(prefix);
+      final atom = GithubAccel.wrap(prefix, '$githubBase$atomPath');
+      if (atom != null) {
+        channels.add(_ReleaseChannel('加速代理 Atom · $label', atom, isAtom: true));
+      }
+    }
+    return channels;
+  }
+
+  /// 自动模式分两轮：先竞速「上次成功通道 + 直连 + 前两个加速节点」，失败再放开全部备用通道。
   ///
-  /// 这样正常情况下只发 1~2 个请求，避免每次都把四五个代理全打一遍。
+  /// 这样正常情况下只发少量请求，避免每次都把所有代理全打一遍。
   List<_ReleaseChannel> _autoChannels({
     required String preferred,
     required _ReleaseChannel direct,
     required _ReleaseChannel directAtom,
-    required _ReleaseChannel proxy,
-    required _ReleaseChannel proxyCn,
-    required _ReleaseChannel proxyAtom,
+    required List<_ReleaseChannel> proxies,
     _ReleaseChannel? custom,
   }) {
+    final apiProxies = proxies.where((item) => !item.isAtom).toList();
+    final atomProxies = proxies.where((item) => item.isAtom).toList();
+    final first = <_ReleaseChannel>[direct, ...apiProxies.take(2)];
     final backup = <_ReleaseChannel>[
-      proxy,
-      proxyCn,
+      ...apiProxies.skip(2),
+      ...atomProxies,
       directAtom,
-      proxyAtom,
       ?custom,
     ];
-    // 首轮并发直连与两条加速通道：国内网络下不必等直连 8 秒超时才切代理。
-    final first = <_ReleaseChannel>[direct, proxy, proxyCn];
     _ReleaseChannel? preferredChannel;
     for (final item in [...backup, ...first]) {
       if (item.label == preferred) {
@@ -155,17 +162,9 @@ class GithubReleaseRepository {
         break;
       }
     }
-    final preferredItem = preferredChannel;
-    if (preferredItem != null && !first.contains(preferredItem)) {
-      first.insert(0, preferredItem);
-    }
-    final firstLabels = first.map((item) => item.label).toSet();
-    backup.removeWhere((item) => firstLabels.contains(item.label));
-    if (preferredItem != null && !first.contains(preferredItem)) {
-      // 保持首轮 3 条并发：把上次成功的备用通道换进来，被换下的进第二轮。
-      final displaced = first.removeLast();
-      first.insert(0, preferredItem);
-      backup.insert(0, displaced);
+    if (preferredChannel != null && !first.contains(preferredChannel)) {
+      first.insert(0, preferredChannel);
+      backup.remove(preferredChannel);
     }
     return [...first, ...backup];
   }
@@ -180,8 +179,10 @@ class GithubReleaseRepository {
       return null;
     }
     if (normalized.contains('api.github.com/')) {
-      final base = normalized.substring(0, normalized.indexOf('api.github.com/') +
-          'api.github.com'.length);
+      final base = normalized.substring(
+        0,
+        normalized.indexOf('api.github.com/') + 'api.github.com'.length,
+      );
       return '$base$apiPath';
     }
     return '$normalized$apiBase$apiPath';
@@ -214,9 +215,7 @@ class GithubReleaseRepository {
             errors.add(message);
             groupErrors.add(message);
             if (!completer.isCompleted && groupErrors.length == group.length) {
-              completer.completeError(
-                GitHubReleaseException(errors.join('；')),
-              );
+              completer.completeError(GitHubReleaseException(errors.join('；')));
             }
           },
         );
@@ -227,7 +226,9 @@ class GithubReleaseRepository {
         continue;
       }
     }
-    throw GitHubReleaseException(errors.isEmpty ? '所有通道均不可用' : errors.join('；'));
+    throw GitHubReleaseException(
+      errors.isEmpty ? '所有通道均不可用' : errors.join('；'),
+    );
   }
 
   Future<List<WatchedRelease>> _fetchOne(
@@ -263,11 +264,11 @@ class GithubReleaseRepository {
   }
 
   static String _statusMessage(int status) => switch (status) {
-        403 => '访问受限或触发 API 限流（HTTP 403）',
-        404 => '仓库不存在或未公开发布（HTTP 404）',
-        >= 500 => '服务暂时异常（HTTP $status）',
-        _ => 'HTTP $status',
-      };
+    403 => '访问受限或触发 API 限流（HTTP 403）',
+    404 => '仓库不存在或未公开发布（HTTP 404）',
+    >= 500 => '服务暂时异常（HTTP $status）',
+    _ => 'HTTP $status',
+  };
 
   static String _friendlyError(Object error) {
     if (error is GitHubReleaseException) return error.message;

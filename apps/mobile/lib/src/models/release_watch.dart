@@ -6,7 +6,7 @@ library;
 
 /// 网络通道选择策略。
 ///
-/// 国内直连 `api.github.com` 经常超时，默认走 gh-proxy 国内加速通道；
+/// 国内直连 `api.github.com` 经常超时，默认走内置国内加速通道；
 /// 失败时依次回退备用加速节点、Atom 与直连。其它策略供手动切换。
 enum ReleaseWatchChannel {
   auto('自动择优', 6),
@@ -39,7 +39,7 @@ class ReleaseWatchSettings {
   /// 用户选择的通道策略。
   final ReleaseWatchChannel channel;
 
-  /// 自定义加速前缀，如 `https://gh-proxy.org/`。
+  /// 自定义加速前缀，如 `https://gh-proxy.com/`。
   final String customPrefix;
 
   /// 上次成功返回数据的通道标记，自动模式下优先复用。

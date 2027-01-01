@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../models/github_downloads.dart';
 import '../../models/release_watch.dart';
+import '../../providers/download_manager_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/app_ui.dart';
 
@@ -119,7 +120,7 @@ class DownloadedFileTile extends StatelessWidget {
               children: [
                 Text(
                   file.fileName,
-                  maxLines: 1,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.rowTitle.copyWith(color: palette.textPrimary),
                 ),
@@ -150,74 +151,232 @@ class DownloadedFileTile extends StatelessWidget {
   }
 }
 
-/// Release 文件下载行。
+/// Release 文件下载行：文件名完整换行展示，下载中显示真实进度。
 class ReleaseFileTile extends StatelessWidget {
   const ReleaseFileTile({
     super.key,
     required this.file,
     required this.downloaded,
-    required this.busy,
+    required this.task,
     required this.onDownload,
+    required this.onCancel,
   });
 
   final ReleaseAsset file;
   final bool downloaded;
-  final bool busy;
+  final DownloadTask? task;
   final VoidCallback onDownload;
+  final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final downloading = task?.downloading ?? false;
+    final failed = task?.status == DownloadTaskStatus.failed;
     return AppCard(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.md,
-      ),
-      child: Row(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TileIcon(
-            icon: Icons.description_outlined,
-            color: downloaded ? palette.brand : palette.violet,
-            size: 40,
-            iconSize: 19,
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  file.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.rowTitle.copyWith(color: palette.textPrimary),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  '${file.tag.isEmpty ? '' : '${file.tag} · '}${formatBytes(file.size)}'
-                  '${file.shortDigest.isEmpty ? '' : ' · SHA256 ${file.shortDigest}'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.meta.copyWith(color: palette.textMuted),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          if (downloaded)
-            StatusTag('已下载', color: palette.brand)
-          else
-            SizedBox(
-              height: 44,
-              child: SecondaryButton(
-                label: busy ? '下载中…' : '下载',
-                height: 44,
-                onPressed: busy ? null : onDownload,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TileIcon(
+                icon: Icons.description_outlined,
+                color: downloaded ? palette.brand : palette.violet,
+                size: 40,
+                iconSize: 19,
               ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      file.name,
+                      softWrap: true,
+                      style: AppText.rowTitle.copyWith(
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${file.tag.isEmpty ? '' : '${file.tag} · '}${formatBytes(file.size)}'
+                      '${file.shortDigest.isEmpty ? '' : ' · SHA256 ${file.shortDigest}'}',
+                      softWrap: true,
+                      style: AppText.meta.copyWith(color: palette.textMuted),
+                    ),
+                    if (failed) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        '下载失败：${task!.error}',
+                        softWrap: true,
+                        style: AppText.tiny.copyWith(color: palette.danger),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              if (downloaded && !downloading)
+                StatusTag('已下载', color: palette.brand)
+              else if (downloading)
+                SizedBox(
+                  height: 44,
+                  child: SecondaryButton(
+                    label: '取消',
+                    height: 44,
+                    onPressed: onCancel,
+                  ),
+                )
+              else
+                SizedBox(
+                  height: 44,
+                  child: SecondaryButton(
+                    label: failed ? '重试' : '下载',
+                    height: 44,
+                    onPressed: onDownload,
+                  ),
+                ),
+            ],
+          ),
+          if (downloading) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _ProgressLine(
+              progress: task!.total > 0 ? task!.progress : null,
+              label: '${task!.percentLabel} · ${task!.sizeLabel}',
             ),
+          ],
         ],
       ),
+    );
+  }
+}
+
+/// 后台下载队列行：进行中显示进度，失败显示原因与重试/忽略。
+class ActiveDownloadTile extends StatelessWidget {
+  const ActiveDownloadTile({
+    super.key,
+    required this.task,
+    required this.onCancel,
+    required this.onRetry,
+    required this.onDismiss,
+  });
+
+  final DownloadTask task;
+  final VoidCallback onCancel;
+  final VoidCallback onRetry;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final downloading = task.downloading;
+    return AppCard(
+      color: downloading ? palette.surface : palette.dangerTint,
+      borderColor: downloading ? palette.line : palette.danger,
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TileIcon(
+                icon: downloading
+                    ? Icons.downloading_rounded
+                    : Icons.error_outline_rounded,
+                color: downloading ? palette.brand : palette.danger,
+                size: 36,
+                iconSize: 18,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      task.asset.name,
+                      softWrap: true,
+                      style: AppText.rowTitle.copyWith(
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      downloading
+                          ? '${task.repo} · ${task.percentLabel} · ${task.sizeLabel}'
+                          : '${task.repo} · 下载失败：${task.error}',
+                      softWrap: true,
+                      style: AppText.tiny.copyWith(
+                        color: downloading ? palette.textMuted : palette.danger,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              SizedBox(
+                height: 40,
+                child: SecondaryButton(
+                  label: downloading ? '取消' : '重试',
+                  height: 40,
+                  onPressed: downloading ? onCancel : onRetry,
+                ),
+              ),
+              if (!downloading)
+                IconBtn(
+                  icon: Icons.close_rounded,
+                  tooltip: '忽略',
+                  onPressed: onDismiss,
+                ),
+            ],
+          ),
+          if (downloading) ...[
+            const SizedBox(height: AppSpacing.sm),
+            _ProgressLine(
+              progress: task.total > 0 ? task.progress : null,
+              label: task.percentLabel,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 细进度条 + 说明文字。
+class _ProgressLine extends StatelessWidget {
+  const _ProgressLine({required this.progress, required this.label});
+
+  final double? progress;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          child: LinearProgressIndicator(
+            value: progress,
+            minHeight: 6,
+            backgroundColor: palette.surface2,
+            valueColor: AlwaysStoppedAnimation<Color>(palette.brand),
+          ),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: AppText.tiny.copyWith(color: palette.textMuted),
+        ),
+      ],
     );
   }
 }
