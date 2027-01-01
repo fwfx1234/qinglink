@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use release::UpdateInfo;
 
+pub mod accel;
 pub mod channels;
 pub mod checksum;
 pub mod download;

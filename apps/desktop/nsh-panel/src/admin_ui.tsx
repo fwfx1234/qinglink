@@ -120,7 +120,7 @@ export function StatCard(props: { label: string; value: string; hint?: string; t
     <View
       style={{
         flex: 1, backgroundColor: C.card, borderRadius: 13, borderWidth: 1, borderColor: C.border,
-        paddingVertical: 15, paddingHorizontal: 16, marginRight: 10,
+        paddingVertical: 15, paddingHorizontal: 16,
       }}
     >
       <Text style={{ color: C.muted, fontSize: 12 }}>{props.label}</Text>

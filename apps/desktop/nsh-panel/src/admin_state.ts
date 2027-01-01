@@ -169,14 +169,47 @@ export async function invoke(name: string, data?: unknown, timeoutMs = 9000): Pr
   }
 }
 
+/**
+ * 后台静默调用：不切换「处理中」徽标、不写失败横幅与提示，只记日志。
+ * 用于轮询与图标补齐，避免高频调用让整窗重渲染、横幅闪烁。
+ */
+export async function invokeQuiet(name: string, data?: unknown, timeoutMs = 9000): Promise<unknown> {
+  try {
+    return await withTimeout(host.call(name, data ?? null), timeoutMs, name);
+  } catch (caught) {
+    const raw = caught instanceof Error ? caught.message : String(caught);
+    void host.call("log_error", { source: name, error: raw }).catch(() => {});
+    return undefined;
+  }
+}
+
 /** 可能等待管理员授权的操作给足时间（UAC 确认 + 服务重装）。 */
 const LONG_ACTION_MS = 320000;
 
+/** 已取回图标的 `id → icon_updated_at` 版本；版本未变时刷新列表不再重拉图标。 */
+const iconVersions = new Map<string, number | null>();
+
+/** 只挑出尚未取过图标、或图标版本已变化的条目。 */
+function pendingIconItems(items: any[]): { id: string; has_icon: boolean; icon_updated_at: number | null }[] {
+  const pendingItems: { id: string; has_icon: boolean; icon_updated_at: number | null }[] = [];
+  for (const item of items) {
+    if (!item?.has_icon || !item.id) continue;
+    const version = item.icon_updated_at ?? null;
+    if (iconVersions.has(item.id) && iconVersions.get(item.id) === version) continue;
+    pendingItems.push({ id: item.id, has_icon: true, icon_updated_at: version });
+  }
+  return pendingItems;
+}
+
+/** 每次 reload 递增；切分区或再次刷新后，旧请求的结果不再写回信号。 */
+let reloadSeq = 0;
+
 export async function reload(): Promise<void> {
+  const token = ++reloadSeq;
   const current = section();
   if (current === "overview" || current === "settings" || current === "diagnostics") {
     const value = await invoke("admin_snapshot");
-    if (value) {
+    if (value && token === reloadSeq) {
       snapshot.update(() => value);
       syncPowerScheduleDraft((value as any)?.remote?.power_schedule);
     }
@@ -185,40 +218,63 @@ export async function reload(): Promise<void> {
   if (current === "apps") {
     const kind = appKind();
     const value = await invoke("admin_apps", { kind, query: search() });
-    if (!value) return;
+    if (!value || token !== reloadSeq) return;
     apps.update(() => value);
-    const iconItems = listItems(value)
-      .filter((item: any) => item && item.has_icon)
-      .map((item: any) => ({
-        id: item.id,
-        has_icon: item.has_icon,
-        icon_updated_at: item.icon_updated_at ?? null,
-      }));
+    const iconItems = pendingIconItems(listItems(value));
     if (iconItems.length === 0) return;
-    const response = await invoke("admin_app_icons", { items: iconItems }, 15000);
+    const response = await invokeQuiet("admin_app_icons", { items: iconItems }, 15000);
+    if (!response || token !== reloadSeq) return;
     const icons = (response as any)?.icons;
     if (icons && typeof icons === "object") {
+      for (const item of iconItems) {
+        if (icons[item.id]) iconVersions.set(item.id, item.icon_updated_at);
+      }
       appIcons.update((previous) => ({ ...previous, ...icons }));
     }
     return;
   }
   if (current === "devices") {
     const value = await invoke("admin_devices", { offset: 0, limit: 100 });
-    if (value) devices.update(() => value);
+    if (value && token === reloadSeq) devices.update(() => value);
     return;
   }
   if (current === "update") {
-    await loadUpdate();
+    await loadUpdate(false);
+    scheduleUpdatePoll();
     return;
   }
   const value = await invoke("admin_logs", { offset: 0, limit: 150, search: search() });
-  if (value) logs.update(() => value);
+  if (value && token === reloadSeq) logs.update(() => value);
 }
 
-/** 拉取一次更新状态快照；不作为 host.call 失败提示的来源，避免轮询刷屏。 */
-export async function loadUpdate(): Promise<void> {
-  const value = await invoke("update_status", undefined, 9000);
-  if (value) update.update(() => value);
+/** 两次更新状态在界面关心的字段上是否一致（忽略每秒变化的 last_check_secs）。 */
+function sameUpdateView(previous: any, next: any): boolean {
+  return previous.phase === next.phase &&
+    previous.busy === next.busy &&
+    previous.progress === next.progress &&
+    previous.downloaded_bytes === next.downloaded_bytes &&
+    previous.total_bytes === next.total_bytes &&
+    previous.current_version === next.current_version &&
+    previous.latest_version === next.latest_version &&
+    previous.channel === next.channel &&
+    previous.release_url === next.release_url &&
+    previous.notes === next.notes &&
+    previous.error === next.error;
+}
+
+/**
+ * 拉取一次更新状态快照；默认静默（不碰忙碌徽标与错误横幅），由轮询与切页调用。
+ * 状态无实质变化时不写信号，避免轮询驱动整窗重渲染。
+ */
+export async function loadUpdate(quiet = true): Promise<void> {
+  const value = quiet
+    ? await invokeQuiet("update_status", undefined, 9000)
+    : await invoke("update_status", undefined, 9000);
+  if (!value) return;
+  const next = value as any;
+  const previous = update();
+  if (previous && sameUpdateView(previous, next)) return;
+  update.update(() => next);
 }
 
 /**
@@ -376,37 +432,4 @@ export function adminLaunchLabel(): string {
   const seconds = Math.max(0, Math.floor((adminLaunchTick() - active.startedAt) / 1000));
   const prefix = active.phase === "steam" ? "Steam 正在启动" : "正在启动";
   return `${prefix}「${active.name}」… ${seconds} 秒 / ${Math.round(limitMs / 1000)} 秒`;
-}
-
-export function stringify(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (typeof value === "string") return value || "—";
-  if (typeof value === "boolean") return value ? "是" : "否";
-  return JSON.stringify(value);
-}
-
-/** 服务链路状态的中文名。 */
-export function linkLabel(service: any): string {
-  if (!service) return "未读取";
-  if (service.connected) return "已连接";
-  switch (service.state) {
-    case "connecting":
-      return "连接中";
-    case "protocol_mismatch":
-      return "兼容模式（协议版本不同）";
-    case "unauthorized":
-      return "未授权（需修复服务）";
-    case "unreachable":
-      return "无法连接服务";
-    default:
-      return stringify(service.state);
-  }
-}
-
-/** 人类可读的字节数。 */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes)) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }

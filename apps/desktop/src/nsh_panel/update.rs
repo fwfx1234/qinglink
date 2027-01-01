@@ -15,15 +15,21 @@ use crate::updater::{self, SharedUpdateState, channels, download, install};
 /// 启动阶段调用，失败只影响更新状态，不阻断桌面端启动。
 pub(crate) fn auto_check(state: Arc<DesktopState>) {
     thread::spawn(move || {
+        if state.update.view().busy {
+            return;
+        }
+        state.update.begin_check();
         run_check(&state.update);
     });
 }
 
-/// `update_check`：手动检查更新。已有后台任务在跑时忽略。
+/// `update_check`：手动检查更新。已有后台任务在跑时忽略；先置状态再派生线程，
+/// 保证前端调用返回后立刻读到「检查中」并开始轮询。
 pub(crate) fn check(update: SharedUpdateState) {
     if update.view().busy {
         return;
     }
+    update.begin_check();
     thread::spawn(move || run_check(&update));
 }
 
@@ -36,6 +42,7 @@ pub(crate) fn download(update: SharedUpdateState) {
         update.fail("没有可下载的更新，请先点「检查更新」");
         return;
     };
+    update.begin_download();
     thread::spawn(move || run_download(&update, &info));
 }
 
@@ -60,14 +67,15 @@ pub(crate) fn install(update: SharedUpdateState) -> Result<(), String> {
 }
 
 /// 检查流程：拉取 release 列表；有新版本则记入状态并自动下载。
+/// 调用前状态已由 `auto_check` / `check` 置为 checking。
 fn run_check(update: &SharedUpdateState) {
-    update.begin_check();
     match channels::check(qinglink_version::VERSION) {
         Ok(Some(info)) => {
             let changed = update.finish_check(info);
             // 换版本或首次发现才重新下载；同一版本已下载好时停在 ready，不重复下载。
             if changed {
                 if let Some(info) = update.discovered() {
+                    update.begin_download();
                     run_download(update, &info);
                 }
             }
@@ -80,7 +88,7 @@ fn run_check(update: &SharedUpdateState) {
     }
 }
 
-/// 下载流程：按文件数回报进度，下载并校验完成后停在 ready 等待用户安装。
+/// 下载流程：同时回报文件级与字节级进度，下载并校验完成后停在 ready 等待用户安装。
 fn run_download(update: &SharedUpdateState, info: &updater::release::UpdateInfo) {
     let data_dir = match qinglink_storage::AppPaths::resolve() {
         Ok(paths) => paths,
@@ -90,15 +98,26 @@ fn run_download(update: &SharedUpdateState, info: &updater::release::UpdateInfo)
         }
     };
     let pending = install::pending_dir(data_dir.data_dir(), &info.version);
-    update.begin_download();
-    let state = update.clone();
-    let progress = move |done: usize, total: usize| state.set_progress(done as u64, total as u64);
+    let progress = UpdateProgress(update.clone());
     match download::download_all(info, &pending, &progress) {
         Ok(_) => update.finish_download(),
         Err(error) => {
             tracing::warn!(%error, "下载更新失败");
             update.fail(format!("下载更新失败：{error}"));
         }
+    }
+}
+
+/// 把下载器回调折算成 `UpdateView` 的进度字段。
+struct UpdateProgress(SharedUpdateState);
+
+impl download::Progress for UpdateProgress {
+    fn file(&self, done: usize, total: usize) {
+        self.0.set_progress(done as u64, total as u64);
+    }
+
+    fn bytes(&self, downloaded: u64, total: u64) {
+        self.0.set_progress(downloaded, total);
     }
 }
 

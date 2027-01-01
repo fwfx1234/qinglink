@@ -199,19 +199,43 @@ pub(crate) fn attach_admin_handlers(
 
 /// 概览与设置/诊断共用的一份快照：本地设置镜像 + 服务状态 + 远端 snapshot。
 ///
-/// 远端命令都带短超时且失败时降级为 `null`，服务未授权/离线时也要把本机状态与日志
-/// 统计返回给界面，避免整个管理窗口停在“正在读取服务状态…”。
+/// 三个可能阻塞的读取（服务快照、目录统计、本机安装状态）并行执行，总耗时从三者之和
+/// 降为最慢一项（服务调用各限 1.5 秒，安装状态含一次 0.5 秒的本地健康探测）。
+/// 远端命令失败时降级为 `null`，服务未授权/离线时也要把本机状态与日志统计返回给界面，
+/// 避免整个管理窗口停在“正在读取服务状态…”。
 fn snapshot(client: &ServiceClient, state: &DesktopState) -> Result<JsonValue, String> {
     let started = std::time::Instant::now();
     let service = serde_json::to_value(client.status()).map_err(|error| error.to_string())?;
+    let (remote_result, catalog_result, install_result) = std::thread::scope(|scope| {
+        let remote = scope.spawn(|| {
+            call_with_timeout(
+                client,
+                DesktopCommand::GetSnapshot {
+                    desktop_unlocked: true,
+                },
+                Duration::from_millis(1500),
+            )
+        });
+        let catalog = scope.spawn(|| {
+            call_with_timeout(
+                client,
+                DesktopCommand::GetCatalogStats,
+                Duration::from_millis(1500),
+            )
+        });
+        let install = scope.spawn(input_install::inspect);
+        (
+            remote
+                .join()
+                .unwrap_or_else(|_| Err("读取服务快照线程异常".to_string())),
+            catalog
+                .join()
+                .unwrap_or_else(|_| Err("读取目录统计线程异常".to_string())),
+            install.join(),
+        )
+    });
     let mut remote_error: Option<String> = None;
-    let remote = match call_with_timeout(
-        client,
-        DesktopCommand::GetSnapshot {
-            desktop_unlocked: true,
-        },
-        Duration::from_millis(1500),
-    ) {
+    let remote = match remote_result {
         Ok(value) => value,
         Err(error) => {
             tracing::debug!(%error, "管理快照：读取服务快照失败，降级为空");
@@ -219,17 +243,16 @@ fn snapshot(client: &ServiceClient, state: &DesktopState) -> Result<JsonValue, S
             JsonValue::Null
         }
     };
-    let catalog = match call_with_timeout(
-        client,
-        DesktopCommand::GetCatalogStats,
-        Duration::from_millis(1500),
-    ) {
+    let catalog = match catalog_result {
         Ok(value) => value,
         Err(error) => {
             tracing::debug!(%error, "管理快照：读取目录统计失败，降级为空");
             JsonValue::Null
         }
     };
+    let install_result = install_result.map_err(|_| "安装状态探测线程异常".to_string())?;
+    let install = serde_json::to_value(install_result)
+        .map_err(|error| format!("序列化安装状态失败：{error}"))?;
     let remote_keep_awake = remote.get("keep_awake").and_then(JsonValue::as_bool);
     let settings = &state.settings;
     tracing::debug!(
@@ -241,7 +264,7 @@ fn snapshot(client: &ServiceClient, state: &DesktopState) -> Result<JsonValue, S
         "remote": remote,
         "remote_error": remote_error,
         "catalog": catalog,
-        "install": input_install::inspect(),
+        "install": install,
         "settings": {
             "autostart": settings.autostart(),
             "keep_awake": remote_keep_awake.unwrap_or_else(|| settings.keep_awake()),

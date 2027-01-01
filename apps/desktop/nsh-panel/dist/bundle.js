@@ -3,7 +3,7 @@ import { append, bindProp, clone, component, element, insert, list, prop, ref, s
 import { computed, effect, host, mount, signal } from "nsh";
 
 //#region \0nsh-app
-(0, rt.target)?.("0.10.0");
+(0, rt.target)?.("0.10.1");
 setup(null, null, null, null, "{\"id\":\"com.qinglink.panel\",\"name\":\"QingLink Panel\",\"version\":\"1.0.0\",\"build\":1,\"development\":true}");
 
 //#endregion
@@ -212,15 +212,6 @@ function createLaunchFlow(options) {
 //#endregion
 //#region src/admin_state.ts
 /** 完整管理窗口的状态与 host 调用；渲染层在 admin.tsx / admin_*.tsx。 */
-const SECTIONS = [
-	"overview",
-	"apps",
-	"devices",
-	"logs",
-	"update",
-	"settings",
-	"diagnostics"
-];
 const SECTION_LABEL = {
 	overview: "概览",
 	apps: "应用与游戏",
@@ -360,13 +351,49 @@ async function invoke$1(name, data, timeoutMs = 9e3) {
 		if (pending$1 === 0) busy$1.update(() => false);
 	}
 }
+/**
+* 后台静默调用：不切换「处理中」徽标、不写失败横幅与提示，只记日志。
+* 用于轮询与图标补齐，避免高频调用让整窗重渲染、横幅闪烁。
+*/
+async function invokeQuiet(name, data, timeoutMs = 9e3) {
+	try {
+		return await withTimeout$1(host.call(name, data ?? null), timeoutMs, name);
+	} catch (caught) {
+		const raw = caught instanceof Error ? caught.message : String(caught);
+		host.call("log_error", {
+			source: name,
+			error: raw
+		}).catch(() => {});
+		return;
+	}
+}
 /** 可能等待管理员授权的操作给足时间（UAC 确认 + 服务重装）。 */
 const LONG_ACTION_MS = 32e4;
+/** 已取回图标的 `id → icon_updated_at` 版本；版本未变时刷新列表不再重拉图标。 */
+const iconVersions = /* @__PURE__ */ new Map();
+/** 只挑出尚未取过图标、或图标版本已变化的条目。 */
+function pendingIconItems(items) {
+	const pendingItems = [];
+	for (const item of items) {
+		if (!item?.has_icon || !item.id) continue;
+		const version = item.icon_updated_at ?? null;
+		if (iconVersions.has(item.id) && iconVersions.get(item.id) === version) continue;
+		pendingItems.push({
+			id: item.id,
+			has_icon: true,
+			icon_updated_at: version
+		});
+	}
+	return pendingItems;
+}
+/** 每次 reload 递增；切分区或再次刷新后，旧请求的结果不再写回信号。 */
+let reloadSeq = 0;
 async function reload() {
+	const token = ++reloadSeq;
 	const current = section();
 	if (current === "overview" || current === "settings" || current === "diagnostics") {
 		const value = await invoke$1("admin_snapshot");
-		if (value) {
+		if (value && token === reloadSeq) {
 			snapshot.update(() => value);
 			syncPowerScheduleDraft(value?.remote?.power_schedule);
 		}
@@ -377,19 +404,20 @@ async function reload() {
 			kind: appKind(),
 			query: search()
 		});
-		if (!value) return;
+		if (!value || token !== reloadSeq) return;
 		apps.update(() => value);
-		const iconItems = listItems(value).filter((item) => item && item.has_icon).map((item) => ({
-			id: item.id,
-			has_icon: item.has_icon,
-			icon_updated_at: item.icon_updated_at ?? null
-		}));
+		const iconItems = pendingIconItems(listItems(value));
 		if (iconItems.length === 0) return;
-		const icons = (await invoke$1("admin_app_icons", { items: iconItems }, 15e3))?.icons;
-		if (icons && typeof icons === "object") appIcons.update((previous) => ({
-			...previous,
-			...icons
-		}));
+		const response = await invokeQuiet("admin_app_icons", { items: iconItems }, 15e3);
+		if (!response || token !== reloadSeq) return;
+		const icons = response?.icons;
+		if (icons && typeof icons === "object") {
+			for (const item of iconItems) if (icons[item.id]) iconVersions.set(item.id, item.icon_updated_at);
+			appIcons.update((previous) => ({
+				...previous,
+				...icons
+			}));
+		}
 		return;
 	}
 	if (current === "devices") {
@@ -397,11 +425,12 @@ async function reload() {
 			offset: 0,
 			limit: 100
 		});
-		if (value) devices.update(() => value);
+		if (value && token === reloadSeq) devices.update(() => value);
 		return;
 	}
 	if (current === "update") {
-		await loadUpdate();
+		await loadUpdate(false);
+		scheduleUpdatePoll();
 		return;
 	}
 	const value = await invoke$1("admin_logs", {
@@ -409,12 +438,23 @@ async function reload() {
 		limit: 150,
 		search: search()
 	});
-	if (value) logs.update(() => value);
+	if (value && token === reloadSeq) logs.update(() => value);
 }
-/** 拉取一次更新状态快照；不作为 host.call 失败提示的来源，避免轮询刷屏。 */
-async function loadUpdate() {
-	const value = await invoke$1("update_status", void 0, 9e3);
-	if (value) update.update(() => value);
+/** 两次更新状态在界面关心的字段上是否一致（忽略每秒变化的 last_check_secs）。 */
+function sameUpdateView(previous, next) {
+	return previous.phase === next.phase && previous.busy === next.busy && previous.progress === next.progress && previous.downloaded_bytes === next.downloaded_bytes && previous.total_bytes === next.total_bytes && previous.current_version === next.current_version && previous.latest_version === next.latest_version && previous.channel === next.channel && previous.release_url === next.release_url && previous.notes === next.notes && previous.error === next.error;
+}
+/**
+* 拉取一次更新状态快照；默认静默（不碰忙碌徽标与错误横幅），由轮询与切页调用。
+* 状态无实质变化时不写信号，避免轮询驱动整窗重渲染。
+*/
+async function loadUpdate(quiet = true) {
+	const value = quiet ? await invokeQuiet("update_status", void 0, 9e3) : await invoke$1("update_status", void 0, 9e3);
+	if (!value) return;
+	const next = value;
+	const previous = update();
+	if (previous && sameUpdateView(previous, next)) return;
+	update.update(() => next);
 }
 /**
 * 更新页的后台轮询：检查/下载在后端线程进行，前端定时拉取状态反映进度。
@@ -561,6 +601,10 @@ function adminLaunchLabel() {
 	const seconds = Math.max(0, Math.floor((adminLaunchTick() - active.startedAt) / 1e3));
 	return `${active.phase === "steam" ? "Steam 正在启动" : "正在启动"}「${active.name}」… ${seconds} 秒 / ${Math.round(limitMs / 1e3)} 秒`;
 }
+
+//#endregion
+//#region src/admin_format.ts
+/** 管理窗口的展示格式化：状态文本、链路名称与字节数。 */
 function stringify(value) {
 	if (value === null || value === void 0) return "—";
 	if (typeof value === "string") return value || "—";
@@ -578,6 +622,21 @@ function linkLabel(service) {
 		case "unreachable": return "无法连接服务";
 		default: return stringify(service.state);
 	}
+}
+/** 人类可读的字节数。 */
+function formatBytes(bytes) {
+	if (!Number.isFinite(bytes)) return "—";
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1048576) return `${(bytes / 1024).toFixed(1)} KB`;
+	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+/** 相对时间：把「距今秒数」格式化成中文短语。 */
+function elapsedLabel(seconds) {
+	if (typeof seconds !== "number" || seconds < 0) return "尚未检查";
+	if (seconds < 5) return "刚刚";
+	if (seconds < 60) return `${Math.floor(seconds)} 秒前`;
+	if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+	return `${Math.floor(seconds / 3600)} 小时前`;
 }
 
 //#endregion
@@ -764,8 +823,7 @@ function StatCard(props) {
 			borderWidth: 1,
 			borderColor: ADMIN_C.border,
 			paddingVertical: 15,
-			paddingHorizontal: 16,
-			marginRight: 10
+			paddingHorizontal: 16
 		}));
 		const __nsh_hv12 = element("text");
 		bindProp(__nsh_hv12, "style", () => ({
@@ -1597,6 +1655,327 @@ function appsPage() {
 }
 
 //#endregion
+//#region src/admin_overview.tsx
+function SectionLabel$1(props) {
+	return (() => {
+		const __nsh_hv0 = element("text");
+		bindProp(__nsh_hv0, "style", () => ({
+			color: ADMIN_C.muted,
+			fontSize: 12,
+			marginBottom: 8
+		}));
+		insert(__nsh_hv0, () => props.text);
+		return __nsh_hv0;
+	})();
+}
+/** 普通函数而非 JSX 组件标签：signal 读取需落在 AdminApp 的渲染作用域内。 */
+function overviewPage() {
+	const snap = snapshot();
+	const failure = error();
+	if (!snap) return component(LoadState, {
+		title: "正在读取服务状态…",
+		error: failure,
+		onRetry: () => {
+			refresh();
+		}
+	});
+	const service = snap.service ?? {};
+	const remote = snap.remote ?? {};
+	const remoteError = snap.remote_error ?? "";
+	const catalog = snap.catalog ?? {};
+	const install = snap.install ?? {};
+	const logsStats = snap.logs ?? {};
+	const pending = remote.pending_pairing;
+	const connected = Boolean(service.connected);
+	const paused = Boolean(remote.paused ?? service.paused);
+	const networkReady = Boolean(remote.network_ready ?? service.network_ready);
+	const healthy = connected && !paused && !remoteError;
+	return (() => {
+		const __nsh_hv1 = element("scroll");
+		prop(__nsh_hv1, "style", { flex: 1 });
+		const __nsh_hv8 = element("view");
+		prop(__nsh_hv8, "style", {
+			flexDirection: "row",
+			gap: 12,
+			marginBottom: 14
+		});
+		insert(__nsh_hv8, [
+			component(StatCard, {
+				label: "游戏",
+				get value() {
+					return String(catalog?.game?.total ?? "—");
+				},
+				get hint() {
+					return `常用 ${catalog?.game?.favorite ?? 0} · 隐藏 ${catalog?.game?.hidden ?? 0}`;
+				}
+			}),
+			component(StatCard, {
+				label: "应用",
+				get value() {
+					return String(catalog?.app?.total ?? "—");
+				},
+				tone: "gold",
+				get hint() {
+					return `常用 ${catalog?.app?.favorite ?? 0} · 隐藏 ${catalog?.app?.hidden ?? 0}`;
+				}
+			}),
+			component(StatCard, {
+				label: "已配对设备",
+				get value() {
+					return String(remote.device_count ?? "—");
+				},
+				tone: "success",
+				hint: "已授权可连接的手机"
+			}),
+			component(StatCard, {
+				label: "内存日志",
+				get value() {
+					return String(logsStats.buffer_len ?? "—");
+				},
+				get hint() {
+					return `共 ${logsStats.total ?? 0} 条`;
+				}
+			})
+		]);
+		append(__nsh_hv1, __nsh_hv8);
+		insert(__nsh_hv1, [
+			component(ErrorBanner, {
+				text: failure,
+				onRetry: () => {
+					refresh();
+				}
+			}),
+			() => remoteError && !failure ? component(ErrorBanner, {
+				text: `服务管理通道不可用：${remoteError}。请点左侧「安装 / 修复服务」完成重装与重新授权。`,
+				onRetry: () => {
+					refresh();
+				}
+			}) : null,
+			component(Card, {
+				get style() {
+					return {
+						backgroundColor: healthy ? ADMIN_C.card : ADMIN_C.surface,
+						borderColor: healthy ? ADMIN_C.border : ADMIN_C.danger
+					};
+				},
+				get children() {
+					return (() => {
+						const __nsh_hv2 = element("view");
+						prop(__nsh_hv2, "style", {
+							flexDirection: "row",
+							alignItems: "center"
+						});
+						const __nsh_hv3 = element("view");
+						bindProp(__nsh_hv3, "style", () => ({
+							width: 12,
+							height: 12,
+							borderRadius: 6,
+							marginRight: 12,
+							backgroundColor: healthy ? ADMIN_C.running : paused ? ADMIN_C.gold : ADMIN_C.danger
+						}));
+						const __nsh_hv4 = element("view");
+						prop(__nsh_hv4, "style", { flex: 1 });
+						const __nsh_hv5 = element("text");
+						bindProp(__nsh_hv5, "style", () => ({
+							color: ADMIN_C.text,
+							fontSize: 18,
+							fontWeight: "bold"
+						}));
+						insert(__nsh_hv5, healthy ? "服务运行正常" : paused ? "服务已暂停" : remoteError ? "服务管理接口未授权或不可用" : "服务暂不可用");
+						const __nsh_hv6 = element("text");
+						bindProp(__nsh_hv6, "style", () => ({
+							color: ADMIN_C.muted,
+							fontSize: 12,
+							marginTop: 4
+						}));
+						insert(__nsh_hv6, [() => linkLabel(service), () => service.last_error ? ` · ${service.last_error}` : ""]);
+						append(__nsh_hv4, __nsh_hv5);
+						append(__nsh_hv4, __nsh_hv6);
+						insert(__nsh_hv4, () => remoteError && !paused ? (() => {
+							const __nsh_hv7 = element("text");
+							bindProp(__nsh_hv7, "style", () => ({
+								color: ADMIN_C.danger,
+								fontSize: 12,
+								marginTop: 4
+							}));
+							insert(__nsh_hv7, remoteError);
+							return __nsh_hv7;
+						})() : null);
+						append(__nsh_hv2, __nsh_hv3);
+						append(__nsh_hv2, __nsh_hv4);
+						insert(__nsh_hv2, component(RowActions, { get children() {
+							return [
+								component(Button, {
+									label: paused ? "恢复服务" : "暂停服务",
+									onPress: () => {
+										action(paused ? "resume" : "pause");
+									}
+								}),
+								component(Button, {
+									label: "重新连接",
+									onPress: () => {
+										action("reconnect");
+									}
+								}),
+								component(Button, {
+									label: "刷新",
+									kind: "primary",
+									onPress: () => {
+										refresh();
+									}
+								})
+							];
+						} }));
+						return __nsh_hv2;
+					})();
+				}
+			})
+		], __nsh_hv8);
+		insert(__nsh_hv1, [
+			() => pending ? component(Card, {
+				title: "待确认的配对请求",
+				get children() {
+					return (() => {
+						const __nsh_hv9 = element("view");
+						prop(__nsh_hv9, "style", {
+							flexDirection: "row",
+							alignItems: "center",
+							justifyContent: "space-between"
+						});
+						const __nsh_hv10 = element("view");
+						const __nsh_hv11 = element("text");
+						bindProp(__nsh_hv11, "style", () => ({
+							color: ADMIN_C.text,
+							fontSize: 14,
+							fontWeight: "600"
+						}));
+						insert(__nsh_hv11, () => pending.device_name || "未知设备");
+						const __nsh_hv12 = element("text");
+						bindProp(__nsh_hv12, "style", () => ({
+							color: ADMIN_C.faint,
+							fontSize: 11,
+							marginTop: 3
+						}));
+						insert(__nsh_hv12, () => pending.device_id);
+						append(__nsh_hv10, __nsh_hv11);
+						append(__nsh_hv10, __nsh_hv12);
+						const __nsh_hv13 = element("view");
+						prop(__nsh_hv13, "style", {
+							flexDirection: "row",
+							alignItems: "center",
+							gap: 14
+						});
+						const __nsh_hv14 = element("text");
+						bindProp(__nsh_hv14, "style", () => ({
+							color: ADMIN_C.accent,
+							fontSize: 30,
+							fontWeight: "bold",
+							letterSpacing: 5
+						}));
+						insert(__nsh_hv14, () => pending.pin || "------");
+						append(__nsh_hv13, __nsh_hv14);
+						insert(__nsh_hv13, component(Button, {
+							label: "取消配对",
+							kind: "danger",
+							onPress: () => {
+								action("cancel_pairing", { id: pending.request_id });
+							}
+						}));
+						append(__nsh_hv9, __nsh_hv10);
+						append(__nsh_hv9, __nsh_hv13);
+						return __nsh_hv9;
+					})();
+				}
+			}) : null,
+			component(Card, {
+				title: "服务与链路",
+				get children() {
+					return [
+						component(DataRow, {
+							label: "管理链路",
+							get value() {
+								return linkLabel(service);
+							},
+							tone: connected ? "success" : "danger"
+						}),
+						component(DataRow, {
+							label: "网络就绪",
+							value: networkReady ? "已就绪" : "未就绪",
+							tone: networkReady ? "success" : "danger"
+						}),
+						component(DataRow, {
+							label: "服务地址",
+							get value() {
+								return remote.address ?? service.address ?? "—";
+							}
+						}),
+						component(DataRow, {
+							label: "服务端版本",
+							get value() {
+								return remote.app_version ?? service.service_app_version ?? "—";
+							}
+						}),
+						component(DataRow, {
+							label: "协议版本",
+							get value() {
+								return service.version_mismatch ? `兼容模式（服务 ${service.service_version ?? "旧"} / 桌面端 ${service.expected_version ?? "—"}）` : stringify(service.service_version);
+							},
+							get tone() {
+								return service.version_mismatch ? "danger" : "normal";
+							}
+						})
+					];
+				}
+			}),
+			component(Card, {
+				title: "桌面端与安装",
+				get children() {
+					return [
+						component(DataRow, {
+							label: "安全输入服务",
+							get value() {
+								return install.available ? "可用" : install.detail || "未就绪";
+							},
+							get tone() {
+								return install.available ? "success" : "danger";
+							}
+						}),
+						component(DataRow, {
+							label: "服务二进制",
+							get value() {
+								return install.service_binary_matches ? "与内嵌版本一致" : "需要修复更新";
+							},
+							get tone() {
+								return install.service_binary_matches ? "success" : "danger";
+							}
+						}),
+						component(DataRow, {
+							label: "安装详情",
+							get value() {
+								return install.detail || "—";
+							}
+						}),
+						component(RowActions, {
+							style: { marginTop: 12 },
+							get children() {
+								return component(Button, {
+									label: "重启服务",
+									onPress: () => {
+										action("restart_service");
+									}
+								});
+							}
+						}),
+						component(SectionLabel$1, { text: "更新服务二进制或重新授权可点左侧「安装 / 修复服务」。" })
+					];
+				}
+			})
+		]);
+		return __nsh_hv1;
+	})();
+}
+
+//#endregion
 //#region src/admin_power_schedule.tsx
 function formatUnix(seconds) {
 	if (typeof seconds !== "number" || seconds <= 0) return "未设置";
@@ -1870,72 +2249,165 @@ function powerScheduleCard() {
 
 //#endregion
 //#region src/admin_update.tsx
-function SectionLabel$1(props) {
-	return (() => {
-		const __nsh_hv0 = element("text");
-		bindProp(__nsh_hv0, "style", () => ({
-			color: ADMIN_C.muted,
-			fontSize: 12,
-			marginBottom: 8
-		}));
-		insert(__nsh_hv0, () => props.text);
-		return __nsh_hv0;
-	})();
-}
-/** 更新阶段的中文标签与色调。 */
+/** 更新阶段的中文标签、色调与说明。 */
 function updatePhase(phase) {
 	switch (phase) {
+		case "checking": return {
+			label: "正在检查",
+			tone: "gold",
+			title: "正在检查更新…",
+			detail: "同时查询 GitHub（内置加速节点优先，失败回退直连）与 Gitee 发布列表"
+		};
 		case "up_to_date": return {
 			label: "已是最新",
-			tone: "success"
+			tone: "success",
+			title: "当前已是最新版本",
+			detail: "GitHub 与 Gitee 均没有比当前版本更高的桌面端发布"
 		};
 		case "available": return {
 			label: "发现新版本",
-			tone: "accent"
-		};
-		case "checking": return {
-			label: "正在检查",
-			tone: "gold"
+			tone: "accent",
+			title: "发现新版本",
+			detail: "新版本会自动在后台下载；也可点击「下载更新」重新开始"
 		};
 		case "downloading": return {
 			label: "正在下载",
-			tone: "gold"
+			tone: "gold",
+			title: "正在后台下载更新…",
+			detail: "依次尝试内置加速节点并回退直连，下载完成后核对 SHA256 清单"
 		};
 		case "ready": return {
 			label: "已就绪，可安装",
-			tone: "success"
+			tone: "success",
+			title: "更新已下载并校验完成",
+			detail: "点击「立即安装」会退出桌面端、替换程序并重新登记服务"
 		};
 		case "installing": return {
 			label: "正在安装",
-			tone: "gold"
+			tone: "gold",
+			title: "正在启动安装程序…",
+			detail: "桌面端即将退出，稍后会自动以新版本重新打开"
 		};
 		case "error": return {
 			label: "出错",
-			tone: "danger"
+			tone: "danger",
+			title: "更新过程出错",
+			detail: "请查看下方原因与日志，修复网络后重新检查更新"
 		};
 		default: return {
 			label: "未检查",
-			tone: "muted"
+			tone: "muted",
+			title: "尚未检查更新",
+			detail: "点击「检查更新」查询 GitHub 与 Gitee 的最新桌面端版本"
 		};
 	}
 }
-/** 人类可读的字节数。 */
-function bytes(value) {
-	if (!Number.isFinite(value) || value <= 0) return "—";
-	if (value < 1048576) return `${(value / 1024).toFixed(1)} KB`;
-	return `${(value / 1024 / 1024).toFixed(1)} MB`;
+/** 版本号展示块：当前版本与目标版本并排对比。 */
+function VersionBlock(props) {
+	return (() => {
+		const __nsh_hv0 = element("view");
+		bindProp(__nsh_hv0, "style", () => ({
+			flex: 1,
+			backgroundColor: ADMIN_C.surfaceAlt,
+			borderRadius: 12,
+			paddingVertical: 12,
+			paddingHorizontal: 14
+		}));
+		const __nsh_hv1 = element("text");
+		bindProp(__nsh_hv1, "style", () => ({
+			color: ADMIN_C.muted,
+			fontSize: 11
+		}));
+		insert(__nsh_hv1, () => props.label);
+		const __nsh_hv2 = element("text");
+		bindProp(__nsh_hv2, "style", () => ({
+			color: props.highlight ? ADMIN_C.accent : ADMIN_C.text,
+			fontSize: 20,
+			fontWeight: "bold",
+			marginTop: 4
+		}));
+		insert(__nsh_hv2, () => props.value);
+		append(__nsh_hv0, __nsh_hv1);
+		append(__nsh_hv0, __nsh_hv2);
+		return __nsh_hv0;
+	})();
+}
+/** 下载字节与进度条。 */
+function ProgressBlock(props) {
+	const percent = Math.max(0, Math.min(100, props.percent));
+	return (() => {
+		const __nsh_hv3 = element("view");
+		prop(__nsh_hv3, "style", { marginTop: 14 });
+		const __nsh_hv4 = element("view");
+		prop(__nsh_hv4, "style", {
+			flexDirection: "row",
+			justifyContent: "space-between",
+			alignItems: "center"
+		});
+		const __nsh_hv5 = element("text");
+		bindProp(__nsh_hv5, "style", () => ({
+			color: ADMIN_C.muted,
+			fontSize: 12
+		}));
+		const __nsh_hv6 = text("下载进度");
+		append(__nsh_hv5, __nsh_hv6);
+		const __nsh_hv7 = element("text");
+		bindProp(__nsh_hv7, "style", () => ({
+			color: ADMIN_C.accent,
+			fontSize: 13,
+			fontWeight: "bold"
+		}));
+		const __nsh_hv8 = text("%");
+		append(__nsh_hv7, __nsh_hv8);
+		insert(__nsh_hv7, percent, __nsh_hv8);
+		append(__nsh_hv4, __nsh_hv5);
+		append(__nsh_hv4, __nsh_hv7);
+		const __nsh_hv9 = element("view");
+		bindProp(__nsh_hv9, "style", () => ({
+			height: 10,
+			borderRadius: 5,
+			backgroundColor: ADMIN_C.surfaceAlt,
+			marginTop: 7,
+			overflow: "hidden"
+		}));
+		const __nsh_hv10 = element("view");
+		bindProp(__nsh_hv10, "style", () => ({
+			height: 10,
+			borderRadius: 5,
+			backgroundColor: ADMIN_C.accent,
+			width: `${percent}%`
+		}));
+		append(__nsh_hv9, __nsh_hv10);
+		const __nsh_hv11 = element("text");
+		bindProp(__nsh_hv11, "style", () => ({
+			color: ADMIN_C.faint,
+			fontSize: 11,
+			marginTop: 6
+		}));
+		const __nsh_hv12 = text(" / ");
+		append(__nsh_hv11, __nsh_hv12);
+		insert(__nsh_hv11, () => formatBytes(props.downloaded), __nsh_hv12);
+		insert(__nsh_hv11, () => props.total > 0 ? formatBytes(props.total) : "未知大小");
+		append(__nsh_hv3, __nsh_hv4);
+		append(__nsh_hv3, __nsh_hv9);
+		append(__nsh_hv3, __nsh_hv11);
+		return __nsh_hv3;
+	})();
 }
 function updatePage() {
 	const state = update();
-	const phase = updatePhase(state?.phase ?? "idle");
+	const phaseKey = String(state?.phase ?? "idle");
+	const phase = updatePhase(phaseKey);
 	const busy = Boolean(state?.busy);
+	const canInstall = !busy && phaseKey === "ready";
+	const canDownload = !busy && phaseKey === "available";
 	const canCheck = !busy;
-	const canDownload = !busy && state?.phase === "available";
-	const canInstall = !busy && state?.phase === "ready";
+	const channel = state?.channel ? String(state.channel) : "—";
+	const lastCheck = elapsedLabel(state?.last_check_secs);
 	return (() => {
-		const __nsh_hv1 = element("scroll");
-		prop(__nsh_hv1, "style", { flex: 1 });
-		insert(__nsh_hv1, [component(ErrorBanner, {
+		const __nsh_hv13 = element("scroll");
+		prop(__nsh_hv13, "style", { flex: 1 });
+		insert(__nsh_hv13, [component(ErrorBanner, {
 			get text() {
 				return error();
 			},
@@ -1944,18 +2416,30 @@ function updatePage() {
 			}
 		}), component(Card, {
 			title: "程序更新",
-			subtitle: "从 GitHub Releases 检查新版本，后台下载并手动安装",
+			subtitle: "检查 GitHub / Gitee 发布，走内置加速节点后台下载并校验，下载完成后手动安装",
 			get children() {
 				return [
 					(() => {
-						const __nsh_hv2 = element("view");
-						prop(__nsh_hv2, "style", {
+						const __nsh_hv14 = element("view");
+						prop(__nsh_hv14, "style", {
 							flexDirection: "row",
 							alignItems: "center",
-							gap: 10,
-							marginBottom: 12
+							gap: 9,
+							marginBottom: 14
 						});
-						insert(__nsh_hv2, [component(Badge, {
+						const __nsh_hv15 = element("text");
+						bindProp(__nsh_hv15, "style", () => ({
+							color: ADMIN_C.faint,
+							fontSize: 11
+						}));
+						const __nsh_hv16 = text("渠道 ");
+						const __nsh_hv17 = text(" · 上次检查 ");
+						append(__nsh_hv15, __nsh_hv16);
+						append(__nsh_hv15, __nsh_hv17);
+						insert(__nsh_hv15, channel, __nsh_hv17);
+						insert(__nsh_hv15, lastCheck);
+						append(__nsh_hv14, __nsh_hv15);
+						insert(__nsh_hv14, [component(Badge, {
 							get label() {
 								return phase.label;
 							},
@@ -1965,103 +2449,178 @@ function updatePage() {
 						}), () => busy ? component(Badge, {
 							label: "处理中…",
 							tone: "gold"
-						}) : null]);
-						return __nsh_hv2;
+						}) : null], __nsh_hv15);
+						return __nsh_hv14;
 					})(),
-					component(DataRow, {
-						label: "当前版本",
-						get value() {
-							return state?.current_version ?? "—";
-						}
-					}),
-					component(DataRow, {
-						label: "最新版本",
-						get value() {
-							return state?.latest_version ?? "—";
-						}
-					}),
-					component(DataRow, {
-						label: "更新说明",
-						get value() {
-							return state?.notes || "—";
-						}
-					}),
-					() => state?.phase === "downloading" ? (() => {
-						const __nsh_hv3 = element("view");
-						prop(__nsh_hv3, "style", { marginTop: 12 });
-						const __nsh_hv4 = element("view");
-						bindProp(__nsh_hv4, "style", () => ({
-							height: 8,
-							borderRadius: 4,
-							backgroundColor: ADMIN_C.surfaceAlt,
-							marginTop: 8,
-							overflow: "hidden"
+					(() => {
+						const __nsh_hv18 = element("view");
+						prop(__nsh_hv18, "style", {
+							flexDirection: "row",
+							alignItems: "center",
+							gap: 10
+						});
+						const __nsh_hv19 = element("text");
+						bindProp(__nsh_hv19, "style", () => ({
+							color: ADMIN_C.faint,
+							fontSize: 20,
+							fontWeight: "bold"
 						}));
-						const __nsh_hv5 = element("view");
-						bindProp(__nsh_hv5, "style", () => ({
-							height: 8,
-							borderRadius: 4,
-							backgroundColor: ADMIN_C.accent,
-							width: `${state?.progress ?? 0}%`
-						}));
-						append(__nsh_hv4, __nsh_hv5);
-						append(__nsh_hv3, __nsh_hv4);
-						insert(__nsh_hv3, component(DataRow, {
-							label: "下载进度",
+						const __nsh_hv20 = text("→");
+						append(__nsh_hv19, __nsh_hv20);
+						append(__nsh_hv18, __nsh_hv19);
+						insert(__nsh_hv18, component(VersionBlock, {
+							label: "当前版本",
 							get value() {
-								return `${state?.progress ?? 0}% · ${bytes(state?.downloaded_bytes ?? 0)} / ${bytes(state?.total_bytes ?? 0)}`;
+								return state?.current_version ?? "—";
 							}
-						}), __nsh_hv4);
-						return __nsh_hv3;
-					})() : null,
-					() => state?.error ? component(DataRow, {
-						label: "最近错误",
-						get value() {
-							return state.error;
+						}), __nsh_hv19);
+						insert(__nsh_hv18, component(VersionBlock, {
+							label: "最新版本",
+							get value() {
+								return state?.latest_version ?? "—";
+							},
+							get highlight() {
+								return Boolean(state?.latest_version);
+							}
+						}));
+						return __nsh_hv18;
+					})(),
+					(() => {
+						const __nsh_hv21 = element("view");
+						prop(__nsh_hv21, "style", { marginTop: 14 });
+						const __nsh_hv22 = element("text");
+						bindProp(__nsh_hv22, "style", () => ({
+							color: ADMIN_C.text,
+							fontSize: 15,
+							fontWeight: "bold"
+						}));
+						insert(__nsh_hv22, () => phase.title);
+						const __nsh_hv23 = element("text");
+						bindProp(__nsh_hv23, "style", () => ({
+							color: ADMIN_C.muted,
+							fontSize: 12,
+							marginTop: 4
+						}));
+						insert(__nsh_hv23, () => phase.detail);
+						append(__nsh_hv21, __nsh_hv22);
+						append(__nsh_hv21, __nsh_hv23);
+						return __nsh_hv21;
+					})(),
+					() => phaseKey === "downloading" ? component(ProgressBlock, {
+						get percent() {
+							return Number(state?.progress ?? 0);
 						},
-						tone: "danger"
+						get downloaded() {
+							return Number(state?.downloaded_bytes ?? 0);
+						},
+						get total() {
+							return Number(state?.total_bytes ?? 0);
+						}
 					}) : null,
+					() => state?.error ? (() => {
+						const __nsh_hv24 = element("view");
+						bindProp(__nsh_hv24, "style", () => ({
+							marginTop: 14,
+							paddingVertical: 10,
+							paddingHorizontal: 12,
+							borderRadius: 10,
+							backgroundColor: ADMIN_C.dangerSoft,
+							borderWidth: 1,
+							borderColor: ADMIN_C.danger
+						}));
+						const __nsh_hv25 = element("text");
+						bindProp(__nsh_hv25, "style", () => ({
+							color: ADMIN_C.danger,
+							fontSize: 12,
+							fontWeight: "600"
+						}));
+						const __nsh_hv26 = text("最近错误");
+						append(__nsh_hv25, __nsh_hv26);
+						const __nsh_hv27 = element("text");
+						bindProp(__nsh_hv27, "style", () => ({
+							color: ADMIN_C.danger,
+							fontSize: 12,
+							marginTop: 4
+						}));
+						insert(__nsh_hv27, () => state.error);
+						append(__nsh_hv24, __nsh_hv25);
+						append(__nsh_hv24, __nsh_hv27);
+						return __nsh_hv24;
+					})() : null,
 					component(RowActions, {
-						style: { marginTop: 14 },
+						style: { marginTop: 16 },
 						get children() {
 							return [
 								component(Button, {
-									label: "检查更新",
-									kind: "primary",
-									disabled: !canCheck,
+									label: canInstall ? "立即安装" : "检查更新",
+									kind: canInstall ? "danger" : "primary",
+									disabled: canInstall ? false : !canCheck,
 									onPress: () => {
-										updateAction("check");
+										updateAction(canInstall ? "install" : "check");
 									}
 								}),
 								component(Button, {
-									label: "下载更新",
+									get label() {
+										return state?.phase === "downloading" ? "下载中…" : "下载更新";
+									},
 									disabled: !canDownload,
 									onPress: () => {
 										updateAction("download");
 									}
 								}),
 								component(Button, {
-									label: "立即安装",
-									kind: "danger",
-									disabled: !canInstall,
-									onPress: () => {
-										updateAction("install");
-									}
-								}),
-								component(Button, {
 									label: "刷新状态",
 									onPress: () => {
-										loadUpdate();
+										loadUpdate(false);
 									}
 								})
 							];
 						}
 					}),
-					component(SectionLabel$1, { text: "检查到新版本后自动在后台下载并校验；下载完成后由你手动点「立即安装」。安装会退出桌面端、替换程序并自动重新登记服务。" })
+					() => state?.notes ? (() => {
+						const __nsh_hv28 = element("view");
+						prop(__nsh_hv28, "style", { marginTop: 16 });
+						const __nsh_hv29 = element("text");
+						bindProp(__nsh_hv29, "style", () => ({
+							color: ADMIN_C.muted,
+							fontSize: 12,
+							marginBottom: 6
+						}));
+						const __nsh_hv30 = text("更新说明");
+						append(__nsh_hv29, __nsh_hv30);
+						const __nsh_hv31 = element("scroll");
+						bindProp(__nsh_hv31, "style", () => ({
+							maxHeight: 180,
+							backgroundColor: ADMIN_C.surfaceAlt,
+							borderRadius: 10,
+							padding: 12
+						}));
+						const __nsh_hv32 = element("text");
+						bindProp(__nsh_hv32, "style", () => ({
+							color: ADMIN_C.textSoft,
+							fontSize: 12
+						}));
+						insert(__nsh_hv32, () => String(state.notes));
+						append(__nsh_hv31, __nsh_hv32);
+						append(__nsh_hv28, __nsh_hv29);
+						append(__nsh_hv28, __nsh_hv31);
+						return __nsh_hv28;
+					})() : null,
+					(() => {
+						const __nsh_hv33 = element("text");
+						bindProp(__nsh_hv33, "style", () => ({
+							color: ADMIN_C.faint,
+							fontSize: 11,
+							marginTop: 14
+						}));
+						const __nsh_hv34 = text("检查到新版本后会自动在后台下载并校验；下载完成后由你手动点「立即安装」。安装会退出桌面端、替换程序并自动重新登记服务。");
+						append(__nsh_hv33, __nsh_hv34);
+						return __nsh_hv33;
+					})()
 				];
 			}
 		})]);
-		return __nsh_hv1;
+		return __nsh_hv13;
 	})();
 }
 
@@ -2438,6 +2997,7 @@ function logsPage() {
 //#endregion
 //#region src/admin.tsx
 const __nsh_ht0 = template(["view", { style: { flex: 1 } }]);
+const __nsh_ht1 = template(["view", { style: { height: 8 } }]);
 const SECTION_GLYPH = {
 	overview: "◈",
 	apps: "▦",
@@ -2447,6 +3007,25 @@ const SECTION_GLYPH = {
 	settings: "⚙",
 	diagnostics: "✦"
 };
+/** 侧边导航分组：把高频「内容」与低频「系统」分开，减少七项平铺的拥挤感。 */
+const NAV_GROUPS = [
+	{
+		title: "状态",
+		items: ["overview", "diagnostics"]
+	},
+	{
+		title: "内容",
+		items: [
+			"apps",
+			"devices",
+			"logs"
+		]
+	},
+	{
+		title: "系统",
+		items: ["update", "settings"]
+	}
+];
 function navItem(props) {
 	const active = section() === props.item;
 	return (() => {
@@ -2455,158 +3034,156 @@ function navItem(props) {
 		bindProp(__nsh_hv0, "style", () => ({
 			flexDirection: "row",
 			alignItems: "center",
-			paddingVertical: 11,
-			paddingHorizontal: 12,
-			marginBottom: 7,
-			borderRadius: 10,
+			paddingVertical: 9,
+			paddingHorizontal: 10,
+			marginBottom: 4,
+			borderRadius: 9,
 			backgroundColor: active ? ADMIN_C.accentSoft : "transparent",
 			borderWidth: 1,
 			borderColor: active ? ADMIN_C.borderActive : "transparent"
 		}));
-		const __nsh_hv1 = element("view");
+		const __nsh_hv1 = element("text");
 		bindProp(__nsh_hv1, "style", () => ({
-			width: 4,
-			height: 22,
-			borderRadius: 2,
-			backgroundColor: active ? ADMIN_C.accent : "transparent",
-			marginRight: 10
-		}));
-		const __nsh_hv2 = element("text");
-		bindProp(__nsh_hv2, "style", () => ({
-			color: active ? ADMIN_C.accent : ADMIN_C.muted,
-			fontSize: 15,
+			color: active ? ADMIN_C.accent : ADMIN_C.faint,
+			fontSize: 14,
 			width: 22
 		}));
-		insert(__nsh_hv2, () => SECTION_GLYPH[props.item]);
-		const __nsh_hv3 = element("text");
-		bindProp(__nsh_hv3, "style", () => ({
-			color: active ? ADMIN_C.text : ADMIN_C.textSoft,
+		insert(__nsh_hv1, () => SECTION_GLYPH[props.item]);
+		const __nsh_hv2 = element("text");
+		bindProp(__nsh_hv2, "style", () => ({
+			color: active ? ADMIN_C.accent : ADMIN_C.textSoft,
 			fontSize: 14,
 			fontWeight: active ? "bold" : "normal"
 		}));
-		insert(__nsh_hv3, () => SECTION_LABEL[props.item]);
+		insert(__nsh_hv2, () => SECTION_LABEL[props.item]);
 		append(__nsh_hv0, __nsh_hv1);
 		append(__nsh_hv0, __nsh_hv2);
-		append(__nsh_hv0, __nsh_hv3);
 		return __nsh_hv0;
 	})();
 }
 function nav() {
 	return (() => {
-		const __nsh_hv4 = element("view");
-		bindProp(__nsh_hv4, "style", () => ({
-			width: 200,
+		const __nsh_hv3 = element("view");
+		bindProp(__nsh_hv3, "style", () => ({
+			width: 208,
 			backgroundColor: ADMIN_C.surface,
-			paddingTop: 24,
-			paddingHorizontal: 14,
+			paddingTop: 20,
+			paddingHorizontal: 12,
 			borderRightWidth: 1,
 			borderColor: ADMIN_C.border
 		}));
-		const __nsh_hv5 = element("view");
-		prop(__nsh_hv5, "style", {
+		const __nsh_hv4 = element("view");
+		prop(__nsh_hv4, "style", {
 			flexDirection: "row",
 			alignItems: "center",
-			gap: 9,
+			gap: 10,
 			paddingHorizontal: 6
 		});
-		const __nsh_hv6 = element("view");
-		bindProp(__nsh_hv6, "style", () => ({
-			width: 9,
-			height: 32,
-			borderRadius: 4,
+		const __nsh_hv5 = element("view");
+		bindProp(__nsh_hv5, "style", () => ({
+			width: 10,
+			height: 30,
+			borderRadius: 5,
 			backgroundColor: ADMIN_C.accent
 		}));
-		const __nsh_hv7 = element("view");
-		const __nsh_hv8 = element("text");
-		bindProp(__nsh_hv8, "style", () => ({
+		const __nsh_hv6 = element("view");
+		const __nsh_hv7 = element("text");
+		bindProp(__nsh_hv7, "style", () => ({
 			color: ADMIN_C.text,
-			fontSize: 22,
+			fontSize: 20,
 			fontWeight: "bold"
 		}));
-		const __nsh_hv9 = text("QingLink");
-		append(__nsh_hv8, __nsh_hv9);
-		const __nsh_hv10 = element("text");
-		bindProp(__nsh_hv10, "style", () => ({
-			color: ADMIN_C.faint,
-			fontSize: 9,
-			letterSpacing: 2,
-			marginTop: 2
-		}));
-		const __nsh_hv11 = text("CONTROL CENTER");
-		append(__nsh_hv10, __nsh_hv11);
+		const __nsh_hv8 = text("QingLink");
 		append(__nsh_hv7, __nsh_hv8);
-		append(__nsh_hv7, __nsh_hv10);
-		append(__nsh_hv5, __nsh_hv6);
-		append(__nsh_hv5, __nsh_hv7);
-		const __nsh_hv12 = element("view");
-		bindProp(__nsh_hv12, "style", () => ({
-			height: 1,
-			backgroundColor: ADMIN_C.border,
-			marginVertical: 18
-		}));
-		const __nsh_hv13 = clone(__nsh_ht0);
-		const __nsh_hv14 = element("view");
-		bindProp(__nsh_hv14, "style", () => ({
-			height: 1,
-			backgroundColor: ADMIN_C.border,
-			marginBottom: 12
-		}));
-		const __nsh_hv15 = element("text");
-		bindProp(__nsh_hv15, "style", () => ({
+		const __nsh_hv9 = element("text");
+		bindProp(__nsh_hv9, "style", () => ({
 			color: ADMIN_C.faint,
 			fontSize: 10,
-			marginTop: 6,
-			marginBottom: 12,
-			textAlign: "center"
+			letterSpacing: 1,
+			marginTop: 2
 		}));
-		const __nsh_hv16 = text("读不到服务时点这里重装并重新授权");
-		append(__nsh_hv15, __nsh_hv16);
+		const __nsh_hv10 = text("控制中心");
+		append(__nsh_hv9, __nsh_hv10);
+		append(__nsh_hv6, __nsh_hv7);
+		append(__nsh_hv6, __nsh_hv9);
+		append(__nsh_hv4, __nsh_hv5);
+		append(__nsh_hv4, __nsh_hv6);
+		const __nsh_hv11 = element("view");
+		bindProp(__nsh_hv11, "style", () => ({
+			height: 1,
+			backgroundColor: ADMIN_C.border,
+			marginVertical: 14
+		}));
+		const __nsh_hv14 = clone(__nsh_ht0);
+		const __nsh_hv15 = element("view");
+		bindProp(__nsh_hv15, "style", () => ({
+			height: 1,
+			backgroundColor: ADMIN_C.border,
+			marginBottom: 10
+		}));
+		const __nsh_hv16 = clone(__nsh_ht1);
 		const __nsh_hv17 = element("text");
 		bindProp(__nsh_hv17, "style", () => ({
 			color: ADMIN_C.faint,
 			fontSize: 10,
 			marginTop: 8,
-			marginBottom: 16,
+			marginBottom: 14,
 			textAlign: "center"
 		}));
-		const __nsh_hv18 = text("左键再次点击托盘可回到这里");
+		const __nsh_hv18 = text("托盘点左键可再次打开");
 		append(__nsh_hv17, __nsh_hv18);
-		append(__nsh_hv4, __nsh_hv5);
-		append(__nsh_hv4, __nsh_hv12);
-		append(__nsh_hv4, __nsh_hv13);
-		append(__nsh_hv4, __nsh_hv14);
-		append(__nsh_hv4, __nsh_hv15);
-		append(__nsh_hv4, __nsh_hv17);
-		insert(__nsh_hv4, () => SECTIONS.map((item) => navItem({
-			item,
-			onPress: () => switchSection(item)
-		})), __nsh_hv13);
-		insert(__nsh_hv4, component(Button, {
+		append(__nsh_hv3, __nsh_hv4);
+		append(__nsh_hv3, __nsh_hv11);
+		append(__nsh_hv3, __nsh_hv14);
+		append(__nsh_hv3, __nsh_hv15);
+		append(__nsh_hv3, __nsh_hv16);
+		append(__nsh_hv3, __nsh_hv17);
+		insert(__nsh_hv3, () => NAV_GROUPS.map((group) => (() => {
+			const __nsh_hv12 = element("view");
+			prop(__nsh_hv12, "style", { marginBottom: 8 });
+			const __nsh_hv13 = element("text");
+			bindProp(__nsh_hv13, "style", () => ({
+				color: ADMIN_C.faint,
+				fontSize: 10,
+				letterSpacing: 1,
+				paddingHorizontal: 10,
+				marginBottom: 6
+			}));
+			insert(__nsh_hv13, () => group.title);
+			append(__nsh_hv12, __nsh_hv13);
+			insert(__nsh_hv12, () => group.items.map((item) => navItem({
+				item,
+				onPress: () => switchSection(item)
+			})));
+			return __nsh_hv12;
+		})()), __nsh_hv14);
+		insert(__nsh_hv3, component(Button, {
 			label: "安装 / 修复服务",
 			kind: "primary",
 			onPress: () => {
 				action("repair");
 			}
-		}), __nsh_hv15);
-		insert(__nsh_hv4, component(Button, {
-			label: "关闭管理窗口",
+		}), __nsh_hv16);
+		insert(__nsh_hv3, component(Button, {
+			label: "关闭窗口",
 			onPress: () => {
 				invoke$1("close_panel");
 			}
 		}), __nsh_hv17);
-		return __nsh_hv4;
+		return __nsh_hv3;
 	})();
 }
 function header() {
 	const status = message$1();
 	const launch = adminLaunchLabel();
+	const failed = status.startsWith("失败");
 	return (() => {
 		const __nsh_hv19 = element("view");
 		prop(__nsh_hv19, "style", {
 			flexDirection: "row",
 			alignItems: "center",
 			justifyContent: "space-between",
-			marginBottom: 16
+			marginBottom: 18
 		});
 		const __nsh_hv20 = element("view");
 		prop(__nsh_hv20, "style", { flex: 1 });
@@ -2630,338 +3207,66 @@ function header() {
 		prop(__nsh_hv23, "style", {
 			flexDirection: "row",
 			alignItems: "center",
-			gap: 8
+			gap: 8,
+			maxWidth: 460
 		});
-		insert(__nsh_hv23, [() => busy$1() ? component(Badge, {
+		insert(__nsh_hv23, [() => busy$1() ? component(BadgePill, {
 			label: "处理中…",
 			tone: "gold"
-		}) : null, () => launch ? component(Badge, {
+		}) : null, () => launch ? component(BadgePill, {
 			label: launch,
 			tone: "gold"
-		}) : status ? component(Badge, {
+		}) : status ? component(BadgePill, {
 			label: status,
-			get tone() {
-				return status.startsWith("失败") ? "danger" : "accent";
-			}
+			tone: failed ? "danger" : "accent"
 		}) : null]);
 		append(__nsh_hv19, __nsh_hv20);
 		append(__nsh_hv19, __nsh_hv23);
 		return __nsh_hv19;
 	})();
 }
+/** 顶栏状态胶囊：允许长消息换行，避免把标题挤出去。 */
+function BadgePill(props) {
+	const palette = props.tone === "danger" ? {
+		fg: ADMIN_C.danger,
+		bg: ADMIN_C.dangerSoft
+	} : props.tone === "gold" ? {
+		fg: ADMIN_C.gold,
+		bg: ADMIN_C.goldSoft
+	} : {
+		fg: ADMIN_C.accent,
+		bg: ADMIN_C.accentSoft
+	};
+	return (() => {
+		const __nsh_hv24 = element("view");
+		bindProp(__nsh_hv24, "style", () => ({
+			paddingVertical: 4,
+			paddingHorizontal: 10,
+			borderRadius: 10,
+			backgroundColor: palette.bg
+		}));
+		const __nsh_hv25 = element("text");
+		bindProp(__nsh_hv25, "style", () => ({
+			color: palette.fg,
+			fontSize: 11,
+			fontWeight: "bold",
+			maxWidth: 420
+		}));
+		insert(__nsh_hv25, () => props.label);
+		append(__nsh_hv24, __nsh_hv25);
+		return __nsh_hv24;
+	})();
+}
 function SectionLabel(props) {
 	return (() => {
-		const __nsh_hv24 = element("text");
-		bindProp(__nsh_hv24, "style", () => ({
+		const __nsh_hv26 = element("text");
+		bindProp(__nsh_hv26, "style", () => ({
 			color: ADMIN_C.muted,
 			fontSize: 12,
 			marginBottom: 8
 		}));
-		insert(__nsh_hv24, () => props.text);
-		return __nsh_hv24;
-	})();
-}
-function overview() {
-	const snap = snapshot();
-	const failure = error();
-	if (!snap) return component(LoadState, {
-		title: "正在读取服务状态…",
-		error: failure,
-		onRetry: () => {
-			refresh();
-		}
-	});
-	const service = snap.service ?? {};
-	const remote = snap.remote ?? {};
-	const remoteError = snap.remote_error ?? "";
-	const catalog = snap.catalog ?? {};
-	const install = snap.install ?? {};
-	const logsStats = snap.logs ?? {};
-	const pending = remote.pending_pairing;
-	const connected = Boolean(service.connected);
-	const paused = Boolean(remote.paused ?? service.paused);
-	const networkReady = Boolean(remote.network_ready ?? service.network_ready);
-	const healthy = connected && !paused && !remoteError;
-	return (() => {
-		const __nsh_hv25 = element("scroll");
-		prop(__nsh_hv25, "style", { flex: 1 });
-		const __nsh_hv32 = element("view");
-		prop(__nsh_hv32, "style", {
-			flexDirection: "row",
-			marginBottom: 14
-		});
-		insert(__nsh_hv32, [
-			component(StatCard, {
-				label: "游戏",
-				get value() {
-					return String(catalog?.game?.total ?? "—");
-				},
-				get hint() {
-					return `常用 ${catalog?.game?.favorite ?? 0} · 隐藏 ${catalog?.game?.hidden ?? 0}`;
-				}
-			}),
-			component(StatCard, {
-				label: "应用",
-				get value() {
-					return String(catalog?.app?.total ?? "—");
-				},
-				tone: "gold",
-				get hint() {
-					return `常用 ${catalog?.app?.favorite ?? 0} · 隐藏 ${catalog?.app?.hidden ?? 0}`;
-				}
-			}),
-			component(StatCard, {
-				label: "已配对设备",
-				get value() {
-					return String(remote.device_count ?? "—");
-				},
-				tone: "success",
-				hint: "已授权可连接的手机"
-			}),
-			component(StatCard, {
-				label: "内存日志",
-				get value() {
-					return String(logsStats.buffer_len ?? "—");
-				},
-				get hint() {
-					return `共 ${logsStats.total ?? 0} 条`;
-				}
-			})
-		]);
-		append(__nsh_hv25, __nsh_hv32);
-		insert(__nsh_hv25, [
-			component(ErrorBanner, {
-				text: failure,
-				onRetry: () => {
-					refresh();
-				}
-			}),
-			() => remoteError && !failure ? component(ErrorBanner, {
-				text: `服务管理通道不可用：${remoteError}。请点左侧「安装 / 修复服务」完成重装与重新授权。`,
-				onRetry: () => {
-					refresh();
-				}
-			}) : null,
-			component(Card, {
-				get style() {
-					return {
-						backgroundColor: healthy ? ADMIN_C.card : ADMIN_C.surface,
-						borderColor: healthy ? ADMIN_C.border : ADMIN_C.danger
-					};
-				},
-				get children() {
-					return (() => {
-						const __nsh_hv26 = element("view");
-						prop(__nsh_hv26, "style", {
-							flexDirection: "row",
-							alignItems: "center"
-						});
-						const __nsh_hv27 = element("view");
-						bindProp(__nsh_hv27, "style", () => ({
-							width: 12,
-							height: 12,
-							borderRadius: 6,
-							marginRight: 12,
-							backgroundColor: healthy ? ADMIN_C.running : paused ? ADMIN_C.gold : ADMIN_C.danger
-						}));
-						const __nsh_hv28 = element("view");
-						prop(__nsh_hv28, "style", { flex: 1 });
-						const __nsh_hv29 = element("text");
-						bindProp(__nsh_hv29, "style", () => ({
-							color: ADMIN_C.text,
-							fontSize: 18,
-							fontWeight: "bold"
-						}));
-						insert(__nsh_hv29, healthy ? "服务运行正常" : paused ? "服务已暂停" : remoteError ? "服务管理接口未授权或不可用" : "服务暂不可用");
-						const __nsh_hv30 = element("text");
-						bindProp(__nsh_hv30, "style", () => ({
-							color: ADMIN_C.muted,
-							fontSize: 12,
-							marginTop: 4
-						}));
-						insert(__nsh_hv30, [() => linkLabel(service), () => service.last_error ? ` · ${service.last_error}` : ""]);
-						append(__nsh_hv28, __nsh_hv29);
-						append(__nsh_hv28, __nsh_hv30);
-						insert(__nsh_hv28, () => remoteError && !paused ? (() => {
-							const __nsh_hv31 = element("text");
-							bindProp(__nsh_hv31, "style", () => ({
-								color: ADMIN_C.danger,
-								fontSize: 12,
-								marginTop: 4
-							}));
-							insert(__nsh_hv31, remoteError);
-							return __nsh_hv31;
-						})() : null);
-						append(__nsh_hv26, __nsh_hv27);
-						append(__nsh_hv26, __nsh_hv28);
-						insert(__nsh_hv26, component(RowActions, { get children() {
-							return [
-								component(Button, {
-									label: paused ? "恢复服务" : "暂停服务",
-									onPress: () => {
-										action(paused ? "resume" : "pause");
-									}
-								}),
-								component(Button, {
-									label: "重新连接",
-									onPress: () => {
-										action("reconnect");
-									}
-								}),
-								component(Button, {
-									label: "刷新",
-									kind: "primary",
-									onPress: () => {
-										refresh();
-									}
-								})
-							];
-						} }));
-						return __nsh_hv26;
-					})();
-				}
-			})
-		], __nsh_hv32);
-		insert(__nsh_hv25, [
-			() => pending ? component(Card, {
-				title: "待确认的配对请求",
-				get children() {
-					return (() => {
-						const __nsh_hv33 = element("view");
-						prop(__nsh_hv33, "style", {
-							flexDirection: "row",
-							alignItems: "center",
-							justifyContent: "space-between"
-						});
-						const __nsh_hv34 = element("view");
-						const __nsh_hv35 = element("text");
-						bindProp(__nsh_hv35, "style", () => ({
-							color: ADMIN_C.text,
-							fontSize: 14,
-							fontWeight: "600"
-						}));
-						insert(__nsh_hv35, () => pending.device_name || "未知设备");
-						const __nsh_hv36 = element("text");
-						bindProp(__nsh_hv36, "style", () => ({
-							color: ADMIN_C.faint,
-							fontSize: 11,
-							marginTop: 3
-						}));
-						insert(__nsh_hv36, () => pending.device_id);
-						append(__nsh_hv34, __nsh_hv35);
-						append(__nsh_hv34, __nsh_hv36);
-						const __nsh_hv37 = element("view");
-						prop(__nsh_hv37, "style", {
-							flexDirection: "row",
-							alignItems: "center",
-							gap: 14
-						});
-						const __nsh_hv38 = element("text");
-						bindProp(__nsh_hv38, "style", () => ({
-							color: ADMIN_C.accent,
-							fontSize: 30,
-							fontWeight: "bold",
-							letterSpacing: 5
-						}));
-						insert(__nsh_hv38, () => pending.pin || "------");
-						append(__nsh_hv37, __nsh_hv38);
-						insert(__nsh_hv37, component(Button, {
-							label: "取消配对",
-							kind: "danger",
-							onPress: () => {
-								action("cancel_pairing", { id: pending.request_id });
-							}
-						}));
-						append(__nsh_hv33, __nsh_hv34);
-						append(__nsh_hv33, __nsh_hv37);
-						return __nsh_hv33;
-					})();
-				}
-			}) : null,
-			component(Card, {
-				title: "服务与链路",
-				get children() {
-					return [
-						component(DataRow, {
-							label: "管理链路",
-							get value() {
-								return linkLabel(service);
-							},
-							tone: connected ? "success" : "danger"
-						}),
-						component(DataRow, {
-							label: "网络就绪",
-							value: networkReady ? "已就绪" : "未就绪",
-							tone: networkReady ? "success" : "danger"
-						}),
-						component(DataRow, {
-							label: "服务地址",
-							get value() {
-								return remote.address ?? service.address ?? "—";
-							}
-						}),
-						component(DataRow, {
-							label: "服务端版本",
-							get value() {
-								return remote.app_version ?? service.service_app_version ?? "—";
-							}
-						}),
-						component(DataRow, {
-							label: "协议版本",
-							get value() {
-								return service.version_mismatch ? `兼容模式（服务 ${service.service_version ?? "旧"} / 桌面端 ${service.expected_version ?? "—"}）` : stringify(service.service_version);
-							},
-							get tone() {
-								return service.version_mismatch ? "danger" : "normal";
-							}
-						})
-					];
-				}
-			}),
-			component(Card, {
-				title: "桌面端与安装",
-				get children() {
-					return [
-						component(DataRow, {
-							label: "安全输入服务",
-							get value() {
-								return install.available ? "可用" : install.detail || "未就绪";
-							},
-							get tone() {
-								return install.available ? "success" : "danger";
-							}
-						}),
-						component(DataRow, {
-							label: "服务二进制",
-							get value() {
-								return install.service_binary_matches ? "与内嵌版本一致" : "需要修复更新";
-							},
-							get tone() {
-								return install.service_binary_matches ? "success" : "danger";
-							}
-						}),
-						component(DataRow, {
-							label: "安装详情",
-							get value() {
-								return install.detail || "—";
-							}
-						}),
-						component(RowActions, {
-							style: { marginTop: 12 },
-							get children() {
-								return component(Button, {
-									label: "重启服务",
-									onPress: () => {
-										action("restart_service");
-									}
-								});
-							}
-						})
-					];
-				}
-			})
-		]);
-		return __nsh_hv25;
+		insert(__nsh_hv26, () => props.text);
+		return __nsh_hv26;
 	})();
 }
 function settings() {
@@ -2977,9 +3282,9 @@ function settings() {
 		}
 	});
 	return (() => {
-		const __nsh_hv39 = element("scroll");
-		prop(__nsh_hv39, "style", { flex: 1 });
-		insert(__nsh_hv39, [
+		const __nsh_hv27 = element("scroll");
+		prop(__nsh_hv27, "style", { flex: 1 });
+		insert(__nsh_hv27, [
 			component(ErrorBanner, {
 				get text() {
 					return error();
@@ -3074,7 +3379,7 @@ function settings() {
 				}
 			})
 		]);
-		return __nsh_hv39;
+		return __nsh_hv27;
 	})();
 }
 function diagnostics() {
@@ -3092,9 +3397,9 @@ function diagnostics() {
 	const install = snap.install ?? {};
 	const logsStats = snap.logs ?? {};
 	return (() => {
-		const __nsh_hv40 = element("scroll");
-		prop(__nsh_hv40, "style", { flex: 1 });
-		insert(__nsh_hv40, [
+		const __nsh_hv28 = element("scroll");
+		prop(__nsh_hv28, "style", { flex: 1 });
+		insert(__nsh_hv28, [
 			component(ErrorBanner, {
 				get text() {
 					return error();
@@ -3266,7 +3571,7 @@ function diagnostics() {
 				}
 			})
 		]);
-		return __nsh_hv40;
+		return __nsh_hv28;
 	})();
 }
 function content() {
@@ -3277,35 +3582,37 @@ function content() {
 	if (current === "update") return updatePage();
 	if (current === "settings") return settings();
 	if (current === "diagnostics") return diagnostics();
-	return overview();
+	return overviewPage();
 }
 function AdminApp() {
 	initAdmin();
 	return (() => {
-		const __nsh_hv41 = element("view");
-		prop(__nsh_hv41, "testID", "admin-root");
-		bindProp(__nsh_hv41, "style", () => ({
+		const __nsh_hv29 = element("view");
+		prop(__nsh_hv29, "testID", "admin-root");
+		bindProp(__nsh_hv29, "style", () => ({
 			flex: 1,
 			flexDirection: "row",
 			backgroundColor: ADMIN_C.bg
 		}));
-		const __nsh_hv42 = element("view");
-		prop(__nsh_hv42, "style", {
+		const __nsh_hv30 = element("view");
+		prop(__nsh_hv30, "style", {
 			flex: 1,
 			minHeight: 0,
-			padding: 24
+			paddingHorizontal: 26,
+			paddingTop: 22,
+			paddingBottom: 18
 		});
-		const __nsh_hv43 = element("view");
-		prop(__nsh_hv43, "style", {
+		const __nsh_hv31 = element("view");
+		prop(__nsh_hv31, "style", {
 			flex: 1,
 			minHeight: 0
 		});
-		insert(__nsh_hv43, () => content());
-		append(__nsh_hv42, __nsh_hv43);
-		insert(__nsh_hv42, () => header(), __nsh_hv43);
-		append(__nsh_hv41, __nsh_hv42);
-		insert(__nsh_hv41, () => nav(), __nsh_hv42);
-		return __nsh_hv41;
+		insert(__nsh_hv31, () => content());
+		append(__nsh_hv30, __nsh_hv31);
+		insert(__nsh_hv30, () => header(), __nsh_hv31);
+		append(__nsh_hv29, __nsh_hv30);
+		insert(__nsh_hv29, () => nav(), __nsh_hv30);
+		return __nsh_hv29;
 	})();
 }
 

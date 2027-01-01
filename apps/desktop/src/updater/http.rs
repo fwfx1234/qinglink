@@ -15,18 +15,37 @@ use std::path::Path;
 use anyhow::{Context, ensure};
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_REDIRECT_POLICY,
-    WINHTTP_OPTION_REDIRECT_POLICY_DEFAULT, WINHTTP_OPTION_USER_AGENT, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetOption,
+    WINHTTP_OPTION_REDIRECT_POLICY_DEFAULT, WINHTTP_OPTION_USER_AGENT,
+    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts,
 };
 use windows::core::PCWSTR;
 
 /// GitHub API 要求带 User-Agent，否则返回 403。
 const USER_AGENT: &str = "QingLink-Updater";
 
+/// 解析 / 连接超时（毫秒）：加速节点不可达时尽快回退到下一个候选。
+const RESOLVE_TIMEOUT_MS: i32 = 6000;
+const CONNECT_TIMEOUT_MS: i32 = 6000;
+/// 发送与单次接收超时（毫秒）；接收按两次数据到达的最大间隔计，大文件仍可持续传输。
+const SEND_TIMEOUT_MS: i32 = 15000;
+const RECEIVE_TIMEOUT_MS: i32 = 30000;
+
 /// 下载 URL 内容到文件，返回字节数。
 pub fn get_to_file(url: &str, destination: &Path) -> anyhow::Result<u64> {
+    get_to_file_with_progress(url, destination, &|_, _| {})
+}
+
+/// 下载 URL 内容到文件，并在每个数据块写入后回调 `(已下载字节, 总字节)`。
+///
+/// 总字节取自响应的 `Content-Length`，缺失时为 0（前端按未知总量展示）。
+pub fn get_to_file_with_progress(
+    url: &str,
+    destination: &Path,
+    progress: &dyn Fn(u64, u64),
+) -> anyhow::Result<u64> {
     let parsed = parse_url(url)?;
 
     let agent = wide(USER_AGENT);
@@ -42,6 +61,21 @@ pub fn get_to_file(url: &str, destination: &Path) -> anyhow::Result<u64> {
     };
     ensure!(!session.is_null(), "WinHttpOpen 失败");
     let _session = HandleGuard(session);
+
+    // 设置解析/连接/发送/接收超时：死节点不再拖住整个更新流程。
+    // 设置失败不中止：退回系统默认超时仍可下载，只是回退更慢。
+    // SAFETY：session 是刚创建的有效会话句柄；超时参数均为正毫秒数。
+    if let Err(error) = unsafe {
+        WinHttpSetTimeouts(
+            session,
+            RESOLVE_TIMEOUT_MS,
+            CONNECT_TIMEOUT_MS,
+            SEND_TIMEOUT_MS,
+            RECEIVE_TIMEOUT_MS,
+        )
+    } {
+        tracing::debug!(%error, "设置 WinHTTP 超时失败，改用系统默认超时");
+    }
 
     // 跟随重定向：GitHub release 资产由 GitHub 跳到 CDN。用 DEFAULT 策略跟随安全重定向，
     // 同时禁止 HTTPS→HTTP 降级（ALWAYS 会放宽这一点）。
@@ -104,6 +138,9 @@ pub fn get_to_file(url: &str, destination: &Path) -> anyhow::Result<u64> {
     // 流式读取响应体到目标文件；先写临时文件再落定，避免失败时留下半截文件。
     let mut file = std::fs::File::create(destination)
         .with_context(|| format!("创建下载文件 {} 失败", destination.display()))?;
+    // Content-Length 缺失（分块传输）时为 0，进度回调仍按已下载字节上报。
+    let expected_total = content_length(request);
+    progress(0, expected_total);
     use std::io::Write;
     let mut total = 0u64;
     loop {
@@ -134,6 +171,7 @@ pub fn get_to_file(url: &str, destination: &Path) -> anyhow::Result<u64> {
         file.write_all(&buffer[..read as usize])
             .with_context(|| format!("写入下载文件 {} 失败", destination.display()))?;
         total += read as u64;
+        progress(total, expected_total);
     }
     ensure!(
         destination.is_file(),
@@ -225,6 +263,28 @@ fn http_status(request: *mut c_void) -> anyhow::Result<u32> {
         .context("WinHttpQueryHeaders 读取状态码失败")?;
     }
     Ok(status)
+}
+
+/// 读取响应的 `Content-Length`；分块响应或查询失败时返回 0。
+fn content_length(request: *mut c_void) -> u64 {
+    let mut length = 0u32;
+    let mut len = std::mem::size_of::<u32>() as u32;
+    // SAFETY：length/len 是本栈上有效缓冲区；查询标志与缓冲区类型匹配（u32）。
+    let outcome = unsafe {
+        WinHttpQueryHeaders(
+            request,
+            WINHTTP_QUERY_FLAG_NUMBER | WINHTTP_QUERY_CONTENT_LENGTH,
+            PCWSTR::null(),
+            Some(&mut length as *mut u32 as *mut c_void),
+            &mut len,
+            std::ptr::null_mut(),
+        )
+    };
+    if outcome.is_ok() {
+        u64::from(length)
+    } else {
+        0
+    }
 }
 
 /// WinHTTP 句柄守卫：离开作用域自动关闭，避免异常路径泄漏句柄。

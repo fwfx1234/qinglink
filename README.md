@@ -93,9 +93,11 @@
    （也可在管理窗口「概览」页点同一操作）；
 3. 在 UAC 对话框点「是」，服务装到 `%ProgramFiles%\QingLink\Input` 并登记桌面端身份。
 
-> 桌面端可在管理窗口「程序更新」页检查更新（同时查询 GitHub 与 Gitee，自动择优
-> 并校验 `SHA256SUMS`），也可手动下载新 `QingLink.exe` 替换；新 exe 的
-> `--self-update` 执行器会覆盖旧文件并重新登记服务信任。
+> 桌面端可在管理窗口「程序更新」页检查更新（同时查询 GitHub 与 Gitee，自动择优；
+> GitHub API 与资产下载默认依次走内置加速节点 `gh-proxy.org`、`gh-proxy.com`、
+> `v6.gh-proxy.org`、`ghfile.geekertao.top`，失败回退直连，下载后校验 `SHA256SUMS`），
+> 也可手动下载新 `QingLink.exe` 替换；新 exe 的 `--self-update` 执行器会覆盖旧文件并
+> 重新登记服务信任。
 > [GitHub](https://github.com/fwfx1234/qinglink/releases) 与
 > [Gitee](https://gitee.com/fwfx1234/qinglink/releases) 两侧发布同一份安装包。
 

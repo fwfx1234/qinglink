@@ -247,7 +247,7 @@ apps/desktop/src/
 │   ├── bridge.rs        HostChannel 装配与异步应答（host.call 必须 resolve/reject；含修复服务与音量）
 │   ├── launch.rs        启动游戏两段式 handler：立即受理、15 秒服务超时、launch_state 状态与单飞互斥
 │   ├── launch_watch.rs  Steam 启动确认：进程基线 + 安装目录/可执行文件名匹配，90 秒内轮询游戏进程是否出现
-│   ├── admin_bridge.rs  完整管理窗口的 admin_* host handler（快照 / 应用 / 6 线程并发图标 / 设备 / 日志 / action）
+│   ├── admin_bridge.rs  完整管理窗口的 admin_* host handler（快照三项并发读取 / 应用 / 6 线程并发图标 / 设备 / 日志 / action）
 │   ├── admin_actions.rs 管理窗口 action 表（重命名 / 隐藏 / 常用 / 置顶 / 删除 / 刷新图标 / 撤销设备 / 设置开关等）
 │   ├── games.rs         游戏列表、图标缓存、最近启动、启动/结束
 │   ├── icon.rs          图标载荷 → data: URL；ICO 容器经解码转 PNG，失败保留 image/x-icon 兜底
@@ -292,12 +292,13 @@ apps/desktop/src/
 ├── updater/             自更新执行器（见 9.5）
 │   ├── mod.rs           UpdatePhase 状态机 + 快照视图 + 后台任务调度
 │   ├── channels.rs      GitHub / Gitee 双渠道并发检查与择优
+│   ├── accel.rs         GitHub 加速前缀与候选回退（API / 资产统一：四节点 → 直连）
 │   ├── release.rs       GitHub / Gitee 通用的 release 解析、选版与资产匹配
-│   ├── github.rs        GitHub Releases API 查询
+│   ├── github.rs        GitHub Releases API 查询（经 accel 候选通道，JSON 解析失败即换路）
 │   ├── gitee.rs         Gitee Releases API 查询
-│   ├── http.rs          进程内 WinHTTP 的最小 HTTPS GET（不派生子进程）
+│   ├── http.rs          进程内 WinHTTP 的最小 HTTPS GET（超时、Content-Length 与字节进度回调）
 │   ├── checksum.rs      `SHA256SUMS` 解析与校验
-│   ├── download.rs      下载落盘 + 按清单哈希核对
+│   ├── download.rs      候选回退下载 `.part` + 流式 SHA-256 + 文件级 / 字节级进度
 │   ├── install.rs       触发安装：拉起新副本并请求主循环退出
 │   └── self_update.rs   `--self-update` 执行器：覆盖目标、重登记服务信任、拉起新进程
 ├── tray/                托盘子系统
@@ -738,11 +739,13 @@ nsh-panel/
 │   ├── quick_launch.ts 快捷面板启动接线（把面板 invoke / 提示条 / 延时关面板注入共享状态机）
 │   ├── launch_flow.ts 启动游戏共享状态机（提交 / Steam 确认两阶段进度、看门狗、launch_state 状态与 handoff 切换）
 │   ├── quick_tabs.tsx  四个页签与分辨率选择视图（进程页用虚拟化 List；首次加载占位）
-│   ├── admin.tsx     完整管理窗口骨架：侧边导航、顶栏（含启动进度徽标）与概览 / 设置 / 诊断等页
-│   ├── admin_state.ts  管理窗口信号、分页加载、图标拉取、更新轮询、action 调用与启动流程接线
+│   ├── admin.tsx     完整管理窗口骨架：分组侧边导航（状态 / 内容 / 系统）、顶栏状态徽标与设置 / 诊断页
+│   ├── admin_overview.tsx 概览页：服务状态、目录统计、待配对与安装概览
+│   ├── admin_state.ts  管理窗口信号、分页加载、静默调用与图标版本缓存、更新轮询、action 调用与启动流程接线
+│   ├── admin_format.ts 展示格式化：状态文本、链路名称、字节数与相对时间
 │   ├── admin_ui.tsx  管理窗口基础组件（Badge / Button / Card / StatCard / DataRow / ToggleRow / AppGlyph 等）
 │   ├── admin_apps.tsx  应用页：分类 / 搜索 / 添加路径 / 详情编辑 / 图标候选
-│   ├── admin_update.tsx 程序更新页：检查 / 下载 / 安装的状态呈现与进度
+│   ├── admin_update.tsx 程序更新页：版本对比、阶段说明、下载进度条、上下文主操作与更新说明
 │   └── admin_panels.tsx 设备页与日志页
 └── dist/             nsh build 产物：bundle.js、bundle.nshc、capabilities.json、app.json
 ```
@@ -876,12 +879,14 @@ Steam 游戏多一段「确认」阶段：`LaunchApp` 对 `steam:` 条目走 `st
 `focus_existing()`：恢复显示、`AllowSetForegroundWindow` + `SetForegroundWindow` 并把
 焦点交给子 `AppView` 窗口。
 
-界面采用左侧 200px 导航（带图标的七个分区）加右侧滚动内容区：概览 / 应用 / 设备 / 日志 /
-程序更新 / 设置 / 诊断。概览展示服务与链路状态、目录统计、待配对卡片、安装与修复；应用页支持
+界面采用左侧 208px 分组导航（按「状态 / 内容 / 系统」分组的七个分区）加右侧内容区：概览 / 应用 /
+设备 / 日志 / 程序更新 / 设置 / 诊断；顶栏右侧只保留忙碌、启动进度与最近提示三类状态胶囊。
+概览页（`admin_overview.tsx`）展示服务与链路状态、目录统计、待配对卡片、安装与修复；应用页支持
 「游戏 / 应用」分类筛选、搜索、添加应用路径、重命名、隐藏、常用、置顶、刷新图标、
 从候选图标（`ListAppIcons`，含 ICO 文件）中指定、启动与删除；设备页展示已配对设备并支持
 撤销与取消配对，待确认配对显示 PIN；日志页支持搜索、查询与清空内存日志；程序更新页
-展示当前/最新版本、更新说明、下载进度与错误，提供检查/下载/安装按钮（见 §9.5）。设置页的
+展示当前/最新版本对比、阶段说明、下载进度条（百分比与字节数）、更新说明与错误，
+主按钮按阶段切换为「检查更新 / 立即安装」（下载按钮仅在待下载时可用，见 §9.5）。设置页的
 开机自启（注册表）、手柄窗口（持久化偏好，关闭后 Xbox 键不再唤起手柄面板）、保持唤醒
 （服务进程）、定时休眠与定时唤醒（服务进程统一持久化与调度，与手机端共用一份计划）、
 调试日志（持久化偏好）与诊断页的重启服务、安装状态均通过 `admin_bridge.rs`
@@ -905,9 +910,14 @@ Steam 游戏多一段「确认」阶段：`LaunchApp` 对 `steam:` 条目走 `st
 `admin_*` handler 都在 `spawn_task` 的后台线程执行，panic 时记日志并 `reject`，不让
 前端 Promise 悬挂。
 
-`admin_snapshot` 对服务端只做短超时读取并降级：`GetSnapshot` / `GetCatalogStats`
-失败时对应字段为 `null`、原因写入 `remote_error`，本机设置、安装状态与日志统计照常
-返回，窗口不会停在“正在读取服务状态…”。界面侧概览 / 应用 / 设备 / 日志 / 程序更新 /
+`admin_snapshot` 对服务端只做短超时读取并降级：`GetSnapshot` / `GetCatalogStats` /
+`input_install::inspect()` 三项在 `thread::scope` 内**并行**读取（总耗时取最慢一项，不再串行
+叠加 1.5s + 1.5s + 0.5s 健康探测），前两项失败时对应字段为 `null`、原因写入 `remote_error`，
+本机设置、安装状态与日志统计照常返回，窗口不会停在“正在读取服务状态…”。前端把用户动作与
+后台读取分开：轮询 `update_status`、图标补齐走 `invokeQuiet`（不切「处理中」徽标、不写失败
+横幅）；`reload` 带递增序号丢弃切页后的过期应答；应用图标按 `id → icon_updated_at` 版本缓存，
+只补拉新增或图标已变化的条目；更新状态轮询仅在 `busy` 时每 500ms 拉取，且字段（除
+`last_check_secs`）无变化时不写信号，避免整窗重复渲染。界面侧概览 / 应用 / 设备 / 日志 / 程序更新 /
 设置 / 诊断各页在首次加载失败时展示 `LoadState` 错误态，已有内容加载失败时展示 `ErrorBanner`，
 两者只保留“重新读取”；**安装 / 修复服务的入口全窗口唯一，常驻左侧边栏**
 （`admin_action("repair")`），不依赖任何服务数据。因此服务未授权、旧版或离线时，
@@ -1056,10 +1066,22 @@ releases 列表，按通道前缀过滤，用 `qinglink_version::is_newer`（桌
 单渠道失败降级，版本高者优先，版本相同优先可安装者（移动端）、再优先 Gitee（国内下载
 更快）；下载与校验始终回到命中渠道，不跨渠道混用地址。
 
+**GitHub 加速（桌面端）**：`updater/accel.rs` 与移动端 `GithubAccel` 共用同一组内置加速前缀
+（`gh-proxy.org`、`gh-proxy.com`、`v6.gh-proxy.org`、`ghfile.geekertao.top`），对
+`api.github.com` / `github.com` / `*.githubusercontent.com` 等地址按「四节点 → 直连」生成
+候选。GitHub API 检查（`http::get_text` + JSON 解析）与更新文件下载（`download.rs`）逐个尝试
+候选：某节点返回错误页（非 JSON）、HTTP 非 2xx、连接超时或下载后 SHA256 不符，都删除临时
+文件并换下一个候选，全部失败才汇总各通道原因报错。`http.rs` 为 WinHTTP 会话设置解析 / 连接
+6s、发送 15s、接收 30s 超时，避免死节点拖住流程；并读取 `Content-Length`、在每个数据块写入
+后回调字节进度，与文件级进度共同驱动 `UpdateView.progress`。更新文件先写 `<name>.part`，
+流式 SHA256 校验通过后再原子改名为正式文件名，绝不留下半截或未校验的更新文件。
+
 桌面端在管理窗口「程序更新」页提供完整的检查/下载/安装入口（见 17.9 节界面分区）：
 `nsh_panel/update.rs` 复用 `updater/` 的双渠道查询、清单校验与下载模块，状态写入
 `DesktopState::update`（`SharedUpdateState`），前端经 `update_status` 轮询进度，
-`update_check` / `update_download` / `update_install` 三个动作分别派生后台线程。启动阶段
+`update_check` / `update_download` / `update_install` 三个动作分别派生后台线程；`check` /
+`download` / `auto_check` 在派生前先同步写入 `checking` / `downloading` 状态，前端调用返回后
+立刻能读到 `busy` 并开始轮询（否则线程启动竞态会让轮询在第一拍看到空闲而停止）。启动阶段
 `bootstrap` 自动检查一次；发现新版本即自动下载并校验，停在 `ready` 等待用户手动安装。
 安装刻意不自动执行——它会退出桌面端并要求 UAC，必须是一次明确的用户操作。
 

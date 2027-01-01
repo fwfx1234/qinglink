@@ -75,9 +75,12 @@ nsh build -o dist
 `dist/`（产物，入库）。面板不需要 `node_modules`，也没有 npm 构建路径。
 
 同一 bundle 服务两扇窗口：Xbox 键唤起的快捷面板注入 `mode = "quick"`，托盘右键「打开管理
-窗口」注入 `mode = "admin"`。两者共用通用 host handler，管理窗口另挂 `admin_*` 五个函数。
-配色集中在 `src/types.ts` 的 `C`，组件只引用这些常量。面板固定为浅色简约风，不再提供
-主题切换；修改配色时确认两扇窗口、四个快捷页签的选中态与提示文字仍然可读。
+窗口」注入 `mode = "admin"`。两者共用通用 host handler，管理窗口另挂 `admin_*` 与
+`update_*` 两组 host handler。配色集中在 `src/types.ts` 的 `C`，组件只引用这些常量。面板固定为
+浅色简约风，不再提供主题切换；修改配色时确认两扇窗口、四个快捷页签的选中态与提示文字仍然可读。
+管理窗口里轮询与图标补齐等后台读取走 `admin_state.ts` 的 `invokeQuiet`（不切忙碌徽标、不写
+失败横幅），只有用户动作才用 `invoke` 驱动顶栏状态与错误提示；读 signal 的区块同样必须是
+普通函数调用，不能写成 JSX 组件标签。
 
 **响应式约定。** nsh 会把 JSX 组件挂到独立 owner/响应式根，组件内部读取的顶层 signal
 不在 App 的追踪作用域内，host 事件更新后不会重渲染。因此 `App.tsx` 中的页签渲染函数
@@ -189,10 +192,13 @@ GitHub 海外 runner 到 Gitee 的上传链路约 13~17 KB/s，一个 40~50 MB �
 `+` 编码为 `%2B`，否则 Gitee 会把它解析成空格，导致客户端按精确文件名匹配失败。
 
 移动端「检查更新」以 GitHub 主仓库为唯一版本真相源，API 查询与 APK / 清单下载
-默认走 gh-proxy 加速（可配自定义镜像、直连或自动择优），Gitee 仅作同版本加速镜像：
+默认走内置加速节点（`gh-proxy.org` → `gh-proxy.com` → `v6.gh-proxy.org` →
+`ghfile.geekertao.top` → 直连；可配自定义镜像、直连或自动择优），Gitee 仅作同版本加速镜像：
 只有镜像的 tag 与版本号均与 GitHub 主仓库一致时才加入下载候选，不参与版本判定。
-桌面端仍并发查询 GitHub 与 Gitee（版本高者优先、同版本优先 Gitee）；下载与
-SHA-256 校验始终回到命中该 release 的渠道。
+桌面端并发查询 GitHub 与 Gitee（版本高者优先、同版本优先 Gitee），其中 GitHub API 与更新
+文件下载同样按上述内置加速节点顺序回退（见 `updater/accel.rs`）；下载与 SHA-256 校验始终
+回到命中该 release 的渠道。桌面端更新文件先写 `.part` 临时文件、边下边算 SHA256，校验通过后
+才落定到待安装目录；进度由文件计数与 `Content-Length` 字节进度共同折算。
 
 桌面流水线把 tag 里的构建号写入 `QINGLINK_CI_BUILD_NUMBER`（见 §2.4），否则 CI checkout
 后文件时间全变、指纹自增会让产物版本与 tag 对不上。**新增更新相关代码时**，发布前记得：

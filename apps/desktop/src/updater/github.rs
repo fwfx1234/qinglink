@@ -3,7 +3,7 @@
 //! 解析、选版与资产匹配规则见 `super::release`；本模块只负责提供 GitHub 的
 //! API 地址与发布页兜底前缀。
 
-use super::http;
+use super::accel;
 use super::release::{self, Release, UpdateChannel, UpdateInfo};
 
 /// GitHub Releases API 地址。
@@ -14,17 +14,21 @@ const RELEASE_PAGE_BASE: &str = "https://github.com/fwfx1234/qinglink/releases/t
 /// 查询 GitHub，判断是否有比本地更新的桌面端 release。
 ///
 /// `current` 是本地完整版本号（来自 `qinglink_version::VERSION`）。
-/// 返回 `Ok(None)` 表示已是最新；网络或格式错误返回 `Err`。
+/// 请求按内置加速前缀依次回退（失败含响应无法解析为 JSON 的错误页），最后直连；
+/// 返回 `Ok(None)` 表示已是最新；全部通道失败返回 `Err`。
 pub fn check(current: &str) -> anyhow::Result<Option<UpdateInfo>> {
-    let text = http::get_text(API_URL)?;
-    let releases: Vec<Release> = serde_json::from_str(&text)
-        .map_err(|error| anyhow::anyhow!("解析 GitHub 响应失败：{error}"))?;
+    let releases: Vec<Release> = accel::fetch_text(API_URL, parse_releases)?;
     Ok(release::select_newest(
         &releases,
         current,
         UpdateChannel::Github,
         RELEASE_PAGE_BASE,
     ))
+}
+
+/// 解析 GitHub releases 响应；非 JSON（代理错误页）在此转为错误以触发换路。
+fn parse_releases(text: &str) -> anyhow::Result<Vec<Release>> {
+    serde_json::from_str(text).map_err(|error| anyhow::anyhow!("解析 GitHub 响应失败：{error}"))
 }
 
 #[cfg(test)]
