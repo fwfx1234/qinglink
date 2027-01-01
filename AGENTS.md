@@ -208,8 +208,8 @@ exe，并按约定从 `apps/desktop/assets/input/` 或 `target/{debug,release}/`
 - **禁止新增包装脚本**（PowerShell / shell / Node / `cargo` 子命令都一样），也禁止恢复历史上
   存在过的 `scripts/*.ps1` 与行数校验器。
 - 修改面板 TSX 后用 `nsh check apps\desktop\nsh-panel` 与
-  `nsh build apps\desktop\nsh-panel -o apps\desktop\nsh-panel/dist` 重新生成产物；发布流水线会
-  校验 `dist` 与源码一致。
+  `nsh build apps\desktop\nsh-panel -o apps\desktop\nsh-panel/dist` 重新生成产物供本机编译；
+  发布流水线以源码为准，会自行重建面板产物后再嵌入 exe，不要求本机预先构建或提交一致的 `dist`。
 - 真正需要多步顺序的流程（服务资源刷新、发布打包）写在
   [`docs/development.md`](docs/development.md) 的命令块里，由 `build.rs` 的
   `cargo:warning` 守卫兜底：服务资源旧于服务源码。

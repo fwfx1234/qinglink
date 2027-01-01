@@ -158,7 +158,7 @@ GitHub Actions 三条流水线各司其职，**构建发布与 Gitee 搬运彻�
 
 | 流水线 | 触发 | 校验 | 构建与产物 |
 | --- | --- | --- | --- |
-| `.github/workflows/desktop-release.yml` | `desktop-v<三位语义版本>` | tag 版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS`，发布到 GitHub Release |
+| `.github/workflows/desktop-release.yml` | `desktop-v<三位语义版本>` | tag 版本 == `Cargo.toml` 的 `workspace.package.version` | Windows runner：从源码 `nsh check` / `nsh build` 重建面板产物 → 服务 → 刷新内嵌资源 → 桌面端；产出 `QingLink.exe` + `SHA256SUMS`，发布到 GitHub Release（源码到成品，不要求本机预先构建 `dist`） |
 | `.github/workflows/mobile-release.yml` | `mobile-v<三位语义版本>` | tag 版本 == `pubspec.yaml` 的 `version` 前半段，且随附 `+<派生构建号>` | Ubuntu + Flutter：APK + 同名 `.apk.sha256`；先跑 `flutter analyze`，发布到 GitHub Release |
 | `.github/workflows/sync-gitee.yml` | 手动触发（`workflow_dispatch`） | GitHub Release 资产 SHA-256 校验 | 不重编：单独搬运已有 Release 到 Gitee，可指定逗号分隔的 tag 列表，留空默认两端最新 |
 

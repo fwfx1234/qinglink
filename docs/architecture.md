@@ -752,8 +752,9 @@ nsh-panel/
 
 `.nsh/` 由 nsh CLI 生成，不编辑也不提交。面板不依赖 `node_modules`；需要改 TSX 时安装
 nsh 0.10 CLI，执行 `nsh check apps/desktop/nsh-panel` 与
-`nsh build apps/desktop/nsh-panel -o apps/desktop/nsh-panel/dist`。`dist/` **入库**，因为
-桌面端构建期用 `include_str!` 直接嵌入，不重新跑 nsh CLI。
+`nsh build apps/desktop/nsh-panel -o apps/desktop/nsh-panel/dist`。`dist/` **入库**，供本机
+直接 `cargo` 编译（`build.rs` 用 `include_str!` 嵌入而不重跑 nsh CLI）；发布流水线以源码为准，
+会自行重建 `dist` 再嵌入 exe，不要求提交与源码完全一致的产物。
 
 ### 8.2 能力声明与嵌入
 
