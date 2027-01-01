@@ -3,7 +3,7 @@ import { append, bindProp, clone, component, element, insert, list, prop, ref, s
 import { computed, effect, host, mount, signal } from "nsh";
 
 //#region \0nsh-app
-(0, rt.target)?.("0.10.1");
+(0, rt.target)?.("0.10.0");
 setup(null, null, null, null, "{\"id\":\"com.qinglink.panel\",\"name\":\"QingLink Panel\",\"version\":\"1.0.0\",\"build\":1,\"development\":true}");
 
 //#endregion
