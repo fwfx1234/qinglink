@@ -50,7 +50,11 @@ dependencies:
   image_picker: ^1.2.4
   # Release 更新日志按 Markdown 友好渲染
   flutter_markdown: ^0.7.7+1
-  file_picker: ^8.0.7
+  # v11 起按 flutter.compileSdkVersion 编译（Flutter 3.44 为 36），
+  # 解决其传递依赖 flutter_plugin_android_lifecycle 要求 compileSdk >= 36 的
+  # checkReleaseAarMetadata 失败；v12+ 同时要求 win32 6.x，会牵连
+  # package_info_plus / flutter_secure_storage 及其已存数据迁移，故停在 v11。
+  file_picker: ^11.0.0
 
 dev_dependencies:
   flutter_test:

@@ -143,7 +143,7 @@ class _Ps5SendScreenState extends ConsumerState<Ps5SendScreen> {
 
   Future<void> _pickFiles() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.any,
         allowMultiple: true,
       );
