@@ -143,14 +143,11 @@ class _Ps5SendScreenState extends ConsumerState<Ps5SendScreen> {
 
   Future<void> _pickFiles() async {
     try {
-      final result = await FilePicker.pickFiles(
-        type: FileType.any,
-        allowMultiple: true,
-      );
-      if (result == null || result.files.isEmpty || !mounted) return;
+      final pickedFiles = await FilePicker.pickFiles(type: FileType.any);
+      if (pickedFiles.isEmpty || !mounted) return;
       setState(() => _busy = true);
       DownloadedFile? first;
-      for (final picked in result.files) {
+      for (final picked in pickedFiles) {
         final path = picked.path;
         if (path == null) continue;
         final file = await GithubDownloadService.importLocalFile(
@@ -163,7 +160,7 @@ class _Ps5SendScreenState extends ConsumerState<Ps5SendScreen> {
       final imported = first;
       if (imported != null && mounted) {
         setState(() => _selectedName = imported.fileName);
-        context.showSuccessSnackBar('已导入 ${result.files.length} 个文件');
+        context.showSuccessSnackBar('已导入 ${pickedFiles.length} 个文件');
       }
     } catch (error) {
       if (mounted) context.showErrorSnackBar('导入失败：$error');

@@ -37,11 +37,14 @@ dependencies:
   flutter_riverpod: ^2.6.1
   # 本地存储
   shared_preferences: ^2.2.3
-  flutter_secure_storage: ^9.2.4
+  # v11 起移除 AndroidOptions(encryptedSharedPreferences)；Android 端换用
+  # 自定义加密存储，v10 会把旧数据自动迁移，跨过 v9 → v11 后旧 token 与
+  # 锁屏密码需重新登录一次。升级原因是 file_picker v12+ 全系要求 win32 6.x。
+  flutter_secure_storage: ^11.2.0
   # WebSocket 客户端
   web_socket_channel: ^2.4.0
   go_router: ^16.2.0
-  package_info_plus: ^9.0.1
+  package_info_plus: ^10.2.2
   http: ^1.6.0
   path_provider: ^2.1.6
   url_launcher: ^6.3.3
@@ -50,11 +53,10 @@ dependencies:
   image_picker: ^1.2.4
   # Release 更新日志按 Markdown 友好渲染
   flutter_markdown: ^0.7.7+1
-  # v11 起按 flutter.compileSdkVersion 编译（Flutter 3.44 为 36），
-  # 解决其传递依赖 flutter_plugin_android_lifecycle 要求 compileSdk >= 36 的
-  # checkReleaseAarMetadata 失败；v12+ 同时要求 win32 6.x，会牵连
-  # package_info_plus / flutter_secure_storage 及其已存数据迁移，故停在 v11。
-  file_picker: ^11.0.0
+  # v12 起按 flutter.compileSdkVersion 编译并移除显式 KGP（修复 AGP 9 +
+  # builtInKotlin=false 下插件注册类缺失），v8.0.7 硬编码 compileSdk 34 会
+  # 触发 flutter_plugin_android_lifecycle 2.0.35 的 checkReleaseAarMetadata 失败。
+  file_picker: ^13.6.3
 
 dev_dependencies:
   flutter_test:

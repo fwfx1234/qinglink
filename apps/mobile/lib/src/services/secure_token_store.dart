@@ -17,9 +17,9 @@ abstract interface class LockPasswordStore {
 class PlatformSecureTokenStore implements SecureTokenStore {
   const PlatformSecureTokenStore();
 
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
+  // v11 移除了 AndroidOptions(encryptedSharedPreferences)：Android 端改用
+  // 内置自定义加密存储，旧数据已随 v10 自动迁移；升级后未迁移的旧值读取为空。
+  static const _storage = FlutterSecureStorage();
   static const _key = 'qinglink_auth_token';
 
   @override
@@ -41,9 +41,7 @@ class PlatformSecureTokenStore implements SecureTokenStore {
 class PlatformLockPasswordStore implements LockPasswordStore {
   const PlatformLockPasswordStore();
 
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
+  static const _storage = FlutterSecureStorage();
   static const _key = 'qinglink_windows_lock_password';
 
   @override
