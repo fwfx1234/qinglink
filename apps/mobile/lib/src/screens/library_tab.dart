@@ -17,13 +17,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/app_info.dart';
 import '../providers/favorites_controller.dart';
 import '../providers/feature_facades.dart';
-import '../providers/launcher_controller.dart';
+import '../providers/launch_feedback.dart';
 import '../providers/library_controller.dart';
 import '../providers/settings_provider.dart';
-import '../utils/snackbar_extension.dart';
 import '../widgets/icon_picker_sheet.dart';
 import '../widgets/unconnected_state.dart';
 import 'library_blocked_section.dart';
+import 'launch_outcome_ui.dart';
 import 'library_filter.dart';
 import 'library_item_actions.dart';
 import 'library_scan_actions.dart';
@@ -127,13 +127,23 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
 
   Future<void> _launchCatalogItem(LauncherItem item) async {
     if (_launching.contains(item.id)) return;
+    final feedback = ref.read(launchFeedbackProvider.notifier);
+    final busy = feedback.busyOutcome(item.id);
+    if (busy != null) {
+      showLaunchOutcome(context, busy);
+      return;
+    }
     setState(() => _launching.add(item.id));
     try {
-      await ref.read(launcherControllerProvider).launch(item.id);
-      await ref.read(settingsProvider.notifier).setLastUsedLauncher(item.id);
-      if (mounted) context.showSuccessSnackBar('正在启动 ${item.name}');
-    } catch (error) {
-      if (mounted) context.showErrorSnackBar('启动失败: $error');
+      final outcome = await feedback.launch(
+        id: item.id,
+        name: item.name,
+        steam: item.isSteamGame,
+      );
+      if (outcome.tone == LaunchTone.success) {
+        await ref.read(settingsProvider.notifier).setLastUsedLauncher(item.id);
+      }
+      if (mounted) showLaunchOutcome(context, outcome);
     } finally {
       if (mounted) setState(() => _launching.remove(item.id));
     }

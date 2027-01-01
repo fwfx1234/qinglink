@@ -16,7 +16,15 @@ import '../screens/ir/tv_remote_screen.dart';
 import '../screens/ir/ir_command_screen.dart';
 import '../screens/ir/ir_macro_screen.dart';
 import '../screens/ir/ir_remote_manage_screen.dart';
+import '../screens/downloads/repo_config_screen.dart';
+import '../screens/downloads/repo_downloads_screen.dart';
+import '../screens/downloads/repo_release_files_screen.dart';
 import '../screens/release_watch/release_watch_screen.dart';
+import '../screens/tools/ps5_exploit_screen.dart';
+import '../screens/tools/ps5_panels_screen.dart';
+import '../screens/tools/ps5_scan_screen.dart';
+import '../screens/tools/ps5_send_screen.dart';
+import '../screens/tools/ps5_tools_screen.dart';
 import '../providers/auth_provider.dart';
 import '../models/auth.dart';
 
@@ -37,6 +45,14 @@ abstract final class AppRoutes {
   static const irMacro = '/ir/macro';
   static const irManage = '/ir/manage';
   static const releaseWatch = '/release-watch';
+  static const repoDownloads = '/repo-downloads';
+  static const repoReleaseFiles = '/repo-release-files';
+  static const repoConfig = '/repo-config';
+  static const ps5Tools = '/ps5/tools';
+  static const ps5Scan = '/ps5/scan';
+  static const ps5Panels = '/ps5/panels';
+  static const ps5Send = '/ps5/send';
+  static const ps5Exploit = '/ps5/exploit';
 }
 
 GoRouter buildAppRouter(Ref ref) => GoRouter(
@@ -57,6 +73,14 @@ GoRouter buildAppRouter(Ref ref) => GoRouter(
       AppRoutes.irManage,
       AppRoutes.diagnose,
       AppRoutes.releaseWatch,
+      AppRoutes.repoDownloads,
+      AppRoutes.repoReleaseFiles,
+      AppRoutes.repoConfig,
+      AppRoutes.ps5Tools,
+      AppRoutes.ps5Scan,
+      AppRoutes.ps5Panels,
+      AppRoutes.ps5Send,
+      AppRoutes.ps5Exploit,
     };
     if (!offlineAllowed.contains(state.uri.path) && !authenticated) {
       return AppRoutes.home;
@@ -147,6 +171,47 @@ GoRouter buildAppRouter(Ref ref) => GoRouter(
       path: AppRoutes.releaseWatch,
       name: 'release-watch',
       builder: (_, _) => const ReleaseWatchScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.repoDownloads,
+      name: 'repo-downloads',
+      builder: (_, _) => const RepoDownloadsScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.repoReleaseFiles,
+      name: 'repo-release-files',
+      builder: (_, state) =>
+          RepoReleaseFilesScreen(repo: state.uri.queryParameters['repo'] ?? ''),
+    ),
+    GoRoute(
+      path: AppRoutes.repoConfig,
+      name: 'repo-config',
+      builder: (_, _) => const RepoConfigScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.ps5Tools,
+      name: 'ps5-tools',
+      builder: (_, _) => const Ps5ToolsScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.ps5Scan,
+      name: 'ps5-scan',
+      builder: (_, _) => const Ps5ScanScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.ps5Panels,
+      name: 'ps5-panels',
+      builder: (_, _) => const Ps5PanelsScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.ps5Send,
+      name: 'ps5-send',
+      builder: (_, _) => const Ps5SendScreen(),
+    ),
+    GoRoute(
+      path: AppRoutes.ps5Exploit,
+      name: 'ps5-exploit',
+      builder: (_, _) => const Ps5ExploitScreen(),
     ),
   ],
 );

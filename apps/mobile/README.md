@@ -32,6 +32,7 @@ PC 恢复后自动连回。完整表格见仓库根目录 `protocol/v2.md`。
 | 快捷键方案编辑（增删改、切换、固定到首页） | 本地 `SharedPreferences`，映射表也在本地 | 「更多」→ 快捷键方案 |
 | 偏好设置（输入、电视联动、PIN 保存/清除、唤醒电脑、重新发现） | 本地存储 / 局域网 UDP，不依赖配对连接 | 「更多」→ 设置 |
 | 连接诊断、检查更新、应用版本 | 读本地状态 / GitHub、Gitee Releases | 「更多」→ 连接诊断；设置 → 检查更新 |
+| 版本更新监控、仓库与下载、PS5 工具（Web 面板、发送 payload、离线破解网页） | 手机本地存储 / 局域网扫描 / GitHub Releases | 「工具」 |
 
 需要 PC 的页面（控制页、控制中心、进程管理、应用库、扫描目录）保持门控：按钮置灰或落到
 `UnconnectedState`，文案说明「数据保存在电脑上」或「需要连接电脑」。**不用内存旧数据冒充
@@ -79,6 +80,12 @@ PC 恢复后自动连回。完整表格见仓库根目录 `protocol/v2.md`。
   其余归入软件。手机端跟随当前分区提交，避免刚加的程序落在另一个分区里。
 - **游戏启动分辨率**：游戏条目菜单可设置主显示器的分辨率与刷新率；保存到 PC 目录，
   启动前应用、所有已配置游戏退出后恢复。并行启动时采用首个已配置游戏的模式，切换失败仍启动游戏。
+- **启动反馈**：点按启动后主壳底部会出现进度条（`LaunchProgressBanner`），显示
+  「正在启动「名称」… N 秒 / 20 秒」；Steam 条目收到服务端 `launch_state` 的 `handoff`
+  后切换为「Steam 正在启动「名称」… N 秒 / 90 秒」，直到 `launched`（成功提示）或
+  `unconfirmed`（按警告提示说明可能仍在登录/更新/校验）。启动请求 20 秒超时，Steam
+  确认看门狗 100 秒；同一时刻只允许一个启动任务，连点会提示正在启动的名称。非 Steam
+  条目以请求成功为已启动，旧服务端不推事件时等待 2 秒后按“已交给 Steam 启动”收尾。
 - **扫描完成**由服务端主动推送 `{"type":"launcher_catalog_ready","kind":"app|game"}`；
   `LibraryController` 订阅该事件并按当前分区重拉一页，用户不必手动刷新。手机端不轮询扫描结果。
 - **快捷键面板**通过 `key_event` 发送原始 HID 用法码与修饰键掩码（标签到用法码的翻译在
@@ -301,7 +308,7 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
 
 ## 版本更新监控
 
-「更多」→「版本更新监控」（路由 `AppRoutes.releaseWatch`）用于关注任意公开 GitHub 仓库的
+「工具」→「版本更新监控」（路由 `AppRoutes.releaseWatch`）用于关注任意公开 GitHub 仓库的
 新版本，与本应用自身的「检查更新」是两套独立功能，未配对电脑时也能使用。
 
 - 添加方式：粘贴仓库主页、`/releases`、`/releases/tag/...`、`releases.atom` 链接，
@@ -317,7 +324,7 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
   链接用系统浏览器打开，不提供翻译功能。
 - 更新判定：首次采样只建基线、不报「有新版本」；之后按发布时间晚于基线且 `tag` 不同
   判定新 Release，合并去重后按时间倒序展示更新日志。打开日志弹层并关闭即清除未读角标，
-  「更多」页入口会显示未读条数。
+  「工具」页入口会显示未读条数。
 - 检查入口与时间：顶栏并列「全部检查」「添加仓库」两个按钮；下拉刷新直接触发全部检查。
   自动检查（应用启动 5 秒后、从后台恢复、前台每 15 分钟轮询，按每个仓库自己的
   `lastCheckedAt` 判断是否已满检查间隔，默认每 6 小时，可在 1 / 6 / 12 / 24 小时之间调整）、
@@ -337,6 +344,39 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
   `data/repositories/github_release_repository.dart`（多通道竞速与回退）、
   `providers/release_watch_provider.dart`（持久化、更新判定、定时检查与单仓检查时间）、
   `screens/release_watch/*`（页面、添加/日志/设置弹层、时间格式化与生命周期触发）。
+
+## 工具模块与 PS5 工具
+
+「工具」Tab（`screens/tools_tab.dart`）用数据驱动的可扩展网格渲染入口，目前包含
+「版本更新监控」「仓库与下载」「PS5 工具」，后续新增工具只需在 `_ToolEntry` 列表追加一项。
+仓库与下载是**通用能力，不属于 PS5**；PS5 功能按三级收纳（工具 Tab → PS5 工具 → 具体工具），
+**不依赖 PC 配对、不放进「设置」**。产品契约见 [`docs/ps5-tools-prd.md`](../docs/ps5-tools-prd.md)，
+交互稿见 [`docs/design/ps5-tools-prototype.html`](../docs/design/ps5-tools-prototype.html)。
+
+| 功能 | 路由 | 做什么 |
+| --- | --- | --- |
+| 仓库与下载 | `AppRoutes.repoDownloads` | 「仓库」标签列出可下载仓库；「已下载」标签列出手机本地文件并可删除 |
+| 仓库配置 | `AppRoutes.repoConfig` | 添加 / 删除仓库，逐库设置「监控」「可下载」两个开关，配置检查频率与加速通道；与 `releaseWatchProvider` 共用数据 |
+| Release 文件列表 | `AppRoutes.repoReleaseFiles?repo=...` | 最近 10 个 Release 的全部文件（不限扩展名、同名去重），下载到手机并计算 SHA-256 |
+| PS5 工具（二级） | `AppRoutes.ps5Tools` | 主机摘要卡 + 扫描 / Web 面板 / 发送 payload / 离线破解四个入口 + 端口配置 |
+| 扫描本地主机 | `AppRoutes.ps5Scan` | UDP 9302 发现 + 同网段兜底，探测内置常用端口与自定义端口，选择写回本地 |
+| Web 管理面板 | `AppRoutes.ps5Panels` | 只展示探测在线的面板（内置目录命名 + 自定义入口），浏览器打开、复制地址 |
+| 发送 payload | `AppRoutes.ps5Send` | 单列表 + 手机文件导入，贴底「发到 elfldr」主操作 |
+| 离线破解网页 14.00 | `AppRoutes.ps5Exploit` | ElNino 整站缓存 + 手机本机 HTTP 服务 + Android 前台保活 + 服务态直发 `elfldr.elf` |
+
+关键网络与存储契约：
+
+- **elfldr 直发**：`POST http://<PS5_IP>:9021/`，原始 ELF 字节，仅内存执行、不落盘；不做通用面板文件上传。
+- **面板端口目录**：`services/ps5_port_catalog.dart` 内置 8084/5055/8080/8085/9090/7070/8888/9999
+  等常用 Web 工具端口，仅用于探测与在线后显示名称；自定义入口同样参与探测，不命中不展示。
+- **仓库双开关**：`WatchedRepo.monitored` 控制自动检查与未读计数；`WatchedRepo.downloadable`
+  控制是否出现在「仓库与下载」列表中，二者独立配置，默认均为 `true`。
+- **手机文件导入**：`GithubDownloadService.importLocalFile` 把所选文件复制到应用私有目录 `downloads/`
+  并计算 SHA-256，同名自动加序号，避免系统临时文件失效与覆盖已有下载。
+- **本机静态服务**：`LocalStaticServer` 绑定 `0.0.0.0:<端口>`（默认 8080），只服务 `ps5_elnino_1400/`
+  并拦截目录穿越；Android 侧由 `Ps5ForegroundService.kt` 前台服务 + WakeLock 保活（iOS 不支持后台常驻）。
+- **本地数据**：`SharedPreferences` 的 `ps5_tools_config_v1` / `github_downloads_v1` / `ps5_tools_elnino_v1`
+  与应用私有目录 `downloads/`、`ps5_elnino_1400/`；Android 明文 HTTP 由 `network_security_config.xml` 放行。
 
 ## 进程页图标
 
@@ -425,8 +465,21 @@ S1~S14 已按设计稿逐张实现（暗/亮两套走同一套 token，切换不
 | S12 | 扫描结果 | `screens/scan_folder_screen.dart` |
 | S13 | 按键与信号 | `screens/ir/ir_command_screen.dart` |
 | S14 | 控制流程 | `screens/ir/ir_macro_screen.dart` |
+| S15 | 工具面板 | `screens/tools_tab.dart`（底部导航第 3 个 Tab，可扩展工具网格） |
+| S16 | PS5 工具 | `screens/tools/ps5_tools_screen.dart` |
+| S17 | 扫描本地主机 | `screens/tools/ps5_scan_screen.dart` |
+| S18 | Web 管理面板 | `screens/tools/ps5_panels_screen.dart` |
+| S19 | 仓库与下载（仓库 / 已下载） | `screens/downloads/repo_downloads_screen.dart`、`download_tiles.dart` |
+| S20 | 仓库配置（监控 / 可下载） | `screens/downloads/repo_config_screen.dart` |
+| S21 | Release 文件列表 | `screens/downloads/repo_release_files_screen.dart`、`download_tiles.dart` |
+| S22 | 发送 payload | `screens/tools/ps5_send_screen.dart`、`ps5_send_tiles.dart` |
+| S23 | 离线破解网页 14.00 | `screens/tools/ps5_exploit_screen.dart`、`ps5_exploit_cards.dart` |
 
-- **次级页顶栏**统一为「返回键（44 tonal）+ 左对齐 H1 标题 + 右侧一个主操作」，
+底部导航为「首页 / 库 / 工具 / 更多」四项，「更多」页不再重复放版本更新监控入口。
+
+- **二/三级页顶栏**用 `screens/common/sub_page_widgets.dart` 的 `SubTopBar`：
+  只含返回键与标题，不放主操作（遵循 `DESIGN-SPEC.md` R1）。
+- **其他次级页顶栏**统一为「返回键（44 tonal）+ 左对齐 H1 标题 + 右侧一个主操作」，
   主操作是品牌色文字按钮或 `＋新增` 实心小按钮，不再用居中 AppBar。
 - **弹层**一律走 `widgets/app_sheet.dart` 的 `showAppSheet`：圆角 22、把手 36×4、
   左右 20、底部安全区 +16、遮罩 `scrim`；内容用 `SheetHeader` / `SheetOption` 拼，

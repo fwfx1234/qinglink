@@ -18,14 +18,17 @@ import '../providers/auth_provider.dart';
 import '../providers/feature_facades.dart';
 import '../providers/settings_provider.dart';
 import '../providers/system_controller.dart';
+import '../theme/app_theme.dart';
 import 'home_bottom_nav.dart';
 import 'home_connection.dart';
 import 'home_notifications.dart';
 import 'home_tab.dart';
 import 'home_top_bar.dart';
 import 'home_wake_flow.dart';
+import 'launch_progress_banner.dart';
 import 'library_tab.dart';
 import 'more_tab.dart';
+import 'tools_tab.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -36,8 +39,8 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen>
     with WidgetsBindingObserver {
-  /// 三个 Tab 的页面标题，顶栏只展示“我在哪”。
-  static const _tabTitles = ['首页', '库', '更多'];
+  /// 四个 Tab 的页面标题，顶栏只展示“我在哪”。
+  static const _tabTitles = ['首页', '库', '工具', '更多'];
 
   int _currentIndex = 0;
   WakeState _wakeState = WakeState.idle;
@@ -54,10 +57,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         0 => HomeTab(
           wakeState: _wakeState,
           onGoToLibrary: () => _onTabTap(1),
-          onGoToMore: () => _onTabTap(2),
+          onGoToMore: () => _onTabTap(3),
           onWake: _wake.sendWakeAndWait,
         ),
         1 => const LibraryTab(),
+        2 => const ToolsTab(),
         _ => const MoreTab(),
       },
     );
@@ -183,25 +187,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            HomeTopBar(title: _tabTitles[_currentIndex]),
-            Expanded(
-              child: PageView.builder(
-                controller: _pageController,
-                // 支持左右滑动手势切换 Tab。
-                physics: const PageScrollPhysics(),
-                itemCount: 3,
-                onPageChanged: (index) {
-                  setState(() => _currentIndex = index);
-                },
-                itemBuilder: (context, index) => _buildTab(index),
-              ),
+      body: Stack(
+        children: [
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                HomeTopBar(title: _tabTitles[_currentIndex]),
+                Expanded(
+                  child: PageView.builder(
+                    controller: _pageController,
+                    // 支持左右滑动手势切换 Tab。
+                    physics: const PageScrollPhysics(),
+                    itemCount: _tabTitles.length,
+                    onPageChanged: (index) {
+                      setState(() => _currentIndex = index);
+                    },
+                    itemBuilder: (context, index) => _buildTab(index),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+          // 启动进度悬浮在各页签上方；没有进行中的启动时组件自行收起。
+          const Positioned(
+            left: AppMetrics.pagePadding,
+            right: AppMetrics.pagePadding,
+            bottom: AppSpacing.md,
+            child: LaunchProgressBanner(),
+          ),
+        ],
       ),
       bottomNavigationBar: HomeBottomNav(
         currentIndex: _currentIndex,

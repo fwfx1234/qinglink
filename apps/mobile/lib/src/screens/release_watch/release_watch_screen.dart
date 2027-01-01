@@ -6,7 +6,9 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../app/routes.dart';
 import '../../models/release_watch.dart';
 import '../../providers/release_watch_provider.dart';
 import '../../theme/app_theme.dart';
@@ -52,7 +54,7 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
             children: [
               _TopBar(
                 checking: state.checking,
-                canCheckAll: state.watches.isNotEmpty,
+                canCheckAll: state.monitoredWatches.isNotEmpty,
                 onAdd: () => _add(context, ref),
                 onCheckAll: () => _checkAll(context, ref),
               ),
@@ -62,7 +64,7 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
                 onSettings: () => _openSettings(context, ref, state),
               ),
               const SizedBox(height: AppSpacing.lg),
-              if (state.watches.isEmpty)
+              if (state.monitoredWatches.isEmpty)
                 EmptyState(
                   icon: Icons.rss_feed_rounded,
                   title: '还没有监控的仓库',
@@ -78,7 +80,7 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
                         )
                       : null,
                 ),
-                for (final repo in state.watches) ...[
+                for (final repo in state.monitoredWatches) ...[
                   ReleaseWatchTile(
                     repo: repo,
                     checking: _checkingRepoId == repo.id,
@@ -89,6 +91,13 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
                   const SizedBox(height: AppSpacing.md),
                 ],
               ],
+              const SizedBox(height: AppSpacing.lg),
+              SecondaryButton(
+                label: '仓库配置（${state.watches.length}）',
+                icon: Icons.inventory_2_outlined,
+                expand: true,
+                onPressed: () => context.push(AppRoutes.repoConfig),
+              ),
               const SizedBox(height: AppSpacing.lg),
               Text(
                 '默认走 gh-proxy 国内加速通道，也可在设置里改用自定义镜像。'
@@ -195,16 +204,18 @@ class _ReleaseWatchScreenState extends ConsumerState<ReleaseWatchScreen> {
   Future<void> _checkAll(BuildContext context, WidgetRef ref) async {
     final before = ref.read(releaseWatchProvider).valueOrNull;
     if (before?.checking == true) return;
-    if (before?.watches.isEmpty == true) {
+    if (before?.monitoredWatches.isEmpty == true) {
       if (context.mounted) context.showInfoSnackBar('还没有监控的仓库，请先点击「添加仓库」');
       return;
     }
     await ref.read(releaseWatchProvider.notifier).checkAll(force: true);
     if (!context.mounted) return;
     final state = ref.read(releaseWatchProvider).valueOrNull;
-    final failed =
-        state?.watches.where((item) => item.lastError.isNotEmpty).length ?? 0;
-    final total = state?.watches.length ?? 0;
+    final failed = state?.monitoredWatches
+            .where((item) => item.lastError.isNotEmpty)
+            .length ??
+        0;
+    final total = state?.monitoredWatches.length ?? 0;
     if (failed > 0 && failed == total) {
       context.showWarningSnackBar('检查失败，请稍后重试或切换通道');
       return;

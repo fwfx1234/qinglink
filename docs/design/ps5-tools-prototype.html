@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QingLink · PS5 工具面板高保真交互稿</title>
+<style>
+/* ===== DESIGN-SPEC §2 颜色 token（唯一权威来源） ===== */
+:root {
+  --bg-base: #0A0D0D;
+  --bg-surface: #121414;
+  --bg-raised: #1A1C1C;
+  --bg-icon-btn: #141717;
+  --line: #212626;
+  --line-strong: #303836;
+  --text-high: #EDF2F0;
+  --text-mid: #8F9996;
+  --text-low: #5E6B66;
+  --brand: #36D9A1;
+  --brand-tint: #0F2921;
+  --on-brand: #08120E;
+  --info: #59C7E8;
+  --violet: #A88CF5;
+  --warn: #F2B557;
+  --danger: #FF6B6E;
+  --danger-tint: #2E1113;
+  --scrim: rgba(0, 0, 0, .62);
+  --stage: #151918;
+  --stage-text: #EDF2F0;
+}
+[data-theme="light"] {
+  --bg-base: #F5F7F7;
+  --bg-surface: #FFFFFF;
+  --bg-raised: #FAFCFC;
+  --bg-icon-btn: #EFF3F1;
+  --line: #E7ECEA;
+  --line-strong: #D9DEDB;
+  --text-high: #0D1212;
+  --text-mid: #5C6963;
+  --text-low: #8C9694;
+  --brand: #12A87A;
+  --brand-tint: #E5F5F0;
+  --on-brand: #FFFFFF;
+  --info: #0D94B8;
+  --violet: #7D5CE0;
+  --warn: #B87503;
+  --danger: #D93B3D;
+  --danger-tint: #FDECEC;
+  --scrim: rgba(13, 23, 18, .32);
+  --stage: #E7ECEA;
+  --stage-text: #0D1212;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+body {
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", Inter, system-ui, sans-serif;
+  background: var(--stage);
+  color: var(--stage-text);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24px 16px 40px;
+  transition: background .2s, color .2s;
+}
+.stage-toolbar {
+  width: 100%;
+  max-width: 1120px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  margin-bottom: 22px;
+}
+.stage-title { font-size: 15px; font-weight: 600; margin-right: auto; }
+.stage-title small { display: block; font-size: 11px; font-weight: 400; color: var(--text-mid); margin-top: 3px; }
+.chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  border: 1px solid var(--line-strong);
+  background: var(--bg-raised);
+  color: var(--text-mid);
+  font: inherit;
+  font-size: 11px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all .15s;
+}
+.chip:hover { color: var(--text-high); border-color: var(--brand); }
+.chip.active { background: var(--brand); color: var(--on-brand); border-color: var(--brand); font-weight: 600; }
+.stage-wrap { display: flex; flex-wrap: wrap; gap: 26px; justify-content: center; align-items: flex-start; }
+.stage-caption { width: 100%; max-width: 1120px; font-size: 12px; color: var(--text-mid); line-height: 1.7; }
+.stage-caption b { color: var(--text-high); font-weight: 600; }
+
+/* ===== 手机画布：390 × 844，圆角 34（DESIGN-SPEC §1） ===== */
+.phone {
+  width: 390px;
+  height: 844px;
+  border-radius: 34px;
+  background: var(--bg-base);
+  border: 1px solid var(--line);
+  box-shadow: 0 22px 60px rgba(0, 0, 0, .18);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: var(--text-high);
+  flex: none;
+}
+.status-bar {
+  height: 62px;
+  flex: none;
+  padding: 20px 26px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.status-icons { display: flex; align-items: center; gap: 6px; color: var(--text-high); }
+.top-bar {
+  height: 56px;
+  flex: none;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.top-kicker { font-size: 12px; color: var(--text-mid); }
+.top-title { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -.02em; }
+.sub-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.icon-btn {
+  width: 44px; height: 44px; flex: none;
+  border-radius: 12px;
+  background: var(--bg-icon-btn);
+  border: none;
+  display: grid; place-items: center;
+  color: var(--text-high);
+  cursor: pointer;
+}
+.text-btn {
+  background: none; border: none; font: inherit; font-size: 14px; font-weight: 600;
+  color: var(--brand); cursor: pointer; padding: 8px 4px;
+}
+.screen { flex: 1; overflow-y: auto; padding: 4px 18px 96px; display: none; }
+.screen.active { display: block; }
+.screen::-webkit-scrollbar { width: 0; }
+
+/* ===== 组件 ===== */
+.card {
+  background: var(--bg-surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+.card-lg { border-radius: 18px; }
+.row { display: flex; align-items: center; gap: 12px; }
+.row-tap { cursor: pointer; transition: background .12s; }
+.row-tap:active { background: var(--bg-raised); }
+.tile-icon {
+  width: 44px; height: 44px; border-radius: 12px; flex: none;
+  display: grid; place-items: center;
+}
+.tile-icon.sm { width: 40px; height: 40px; border-radius: 11px; }
+.tone-brand { background: var(--brand-tint); color: var(--brand); }
+.tone-violet { background: rgba(168, 140, 245, .14); color: var(--violet); }
+.tone-info { background: rgba(89, 199, 232, .14); color: var(--info); }
+.tone-warn { background: rgba(242, 181, 87, .14); color: var(--warn); }
+.row-body { flex: 1; min-width: 0; }
+.row-title { font-size: 14px; font-weight: 500; line-height: 22px; color: var(--text-high); }
+.row-sub { font-size: 12px; line-height: 18px; color: var(--text-mid); margin-top: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-sub.mono { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 11px; }
+.chevron { color: var(--text-low); flex: none; }
+.badge {
+  font-size: 10px; line-height: 14px; font-weight: 600;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--brand-tint); color: var(--brand); flex: none;
+}
+.badge.muted { background: var(--bg-raised); color: var(--text-mid); }
+.badge.warn { background: rgba(242, 181, 87, .14); color: var(--warn); }
+.section-title {
+  font-size: 12px; font-weight: 600; color: var(--text-mid);
+  margin: 18px 2px 10px; letter-spacing: .02em;
+}
+.section-title:first-child { margin-top: 6px; }
+.pill-btn {
+  border: none; border-radius: 999px; height: 34px; padding: 0 14px;
+  font: inherit; font-size: 12px; font-weight: 600;
+  background: var(--brand); color: var(--on-brand); cursor: pointer; flex: none;
+}
+.pill-btn.ghost { background: var(--bg-raised); color: var(--text-high); border: 1px solid var(--line-strong); }
+.primary-btn {
+  width: 100%; height: 52px; border: none; border-radius: 12px;
+  background: var(--brand); color: var(--on-brand);
+  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.ghost-btn {
+  height: 40px; border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--bg-raised); color: var(--text-high);
+  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  padding: 0 14px;
+}
+.divider { height: 1px; background: var(--line); margin: 10px 0; }
+.chip-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; margin-bottom: 12px; }
+.chip-row::-webkit-scrollbar { height: 0; }
+.repo-chip {
+  border: 1px solid var(--line-strong); background: var(--bg-surface);
+  color: var(--text-mid); border-radius: 999px; padding: 7px 12px;
+  font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer;
+}
+.repo-chip.active { background: var(--brand-tint); color: var(--brand); border-color: var(--brand); }
+.status-strip {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg-raised); border: 1px solid var(--line);
+  border-radius: 12px; padding: 10px 12px; margin-bottom: 6px;
+}
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); flex: none; }
+.dot.off { background: var(--text-low); }
+.spinner {
+  width: 14px; height: 14px; border-radius: 50%; flex: none;
+  border: 2px solid var(--line-strong); border-top-color: var(--brand);
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.svc-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.svc-chip {
+  font-size: 10px; line-height: 16px; font-weight: 600;
+  padding: 1px 8px; border-radius: 999px;
+  background: var(--brand-tint); color: var(--brand);
+}
+.highlight-card {
+  background: var(--brand-tint); border: 1px solid var(--brand);
+  border-radius: 14px; padding: 14px; margin-bottom: 12px;
+}
+.url-box {
+  background: var(--bg-surface); border: 1px solid var(--line-strong);
+  border-radius: 10px; padding: 10px 12px; margin: 10px 0 12px;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font-size: 13px; color: var(--brand); font-weight: 600;
+  word-break: break-all;
+}
+.kv { display: flex; align-items: center; justify-content: space-between; font-size: 13px; padding: 6px 0; }
+.kv span:first-child { color: var(--text-mid); }
+.kv span:last-child { color: var(--text-high); font-weight: 500; }
+.kv.mono span:last-child { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+
+/* ===== 可扩展工具网格 / 贴底主操作条 ===== */
+.tool-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tool-tile {
+  background: var(--bg-surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 14px; min-height: 132px; display: flex; flex-direction: column;
+  align-items: flex-start; gap: 10px; cursor: pointer; position: relative;
+}
+.tool-tile:active { background: var(--bg-raised); }
+.tool-tile .tile-icon { width: 42px; height: 42px; border-radius: 11px; }
+.tool-tile .row-title { font-size: 14px; }
+.tool-tile .row-sub { font-size: 11px; margin-top: 2px; }
+.tool-tile .badge { position: absolute; top: 12px; right: 12px; }
+.tab-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.tab-row .repo-chip { flex: 1; text-align: center; height: 40px; padding: 0 12px; font-size: 13px; font-weight: 600; }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+.sticky-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 5;
+  padding: 10px 18px 22px;
+  background: linear-gradient(to top, var(--bg-base) 82%, transparent);
+}
+.sticky-bar .primary-btn { height: 52px; }
+.toggle-pill { min-width: 56px; height: 36px; padding: 0 10px; font-size: 11px; }
+
+/* ===== 底部 TabBar（高 95，含手势条；仅一级页显示） ===== */
+.tabbar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 95px;
+  padding: 8px 14px 22px;
+  background: linear-gradient(to top, var(--bg-base) 76%, transparent);
+  display: flex; align-items: center; justify-content: space-around;
+}
+.tabbar-inner {
+  width: 100%; height: 58px; border-radius: 999px;
+  background: var(--bg-surface); border: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-around;
+  padding: 4px;
+}
+.tab {
+  border: none; background: none; font: inherit; cursor: pointer;
+  width: 70px; height: 48px; border-radius: 999px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  color: var(--text-mid); font-size: 10px;
+}
+.tab.active { background: var(--brand); color: var(--on-brand); font-weight: 600; }
+
+/* ===== 弹层 ===== */
+.sheet-mask {
+  position: absolute; inset: 0; background: var(--scrim);
+  display: none; align-items: flex-end; z-index: 10;
+}
+.sheet-mask.open { display: flex; }
+.sheet {
+  width: 100%; max-height: 82%; overflow-y: auto;
+  background: var(--bg-surface);
+  border-radius: 22px 22px 0 0;
+  padding: 10px 20px 34px;
+  border-top: 1px solid var(--line);
+}
+.handle { width: 36px; height: 4px; border-radius: 999px; background: var(--line-strong); margin: 0 auto 16px; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.sheet-title { font-size: 18px; font-weight: 600; }
+.field { margin-bottom: 14px; }
+.field label { display: block; font-size: 12px; color: var(--text-mid); margin-bottom: 6px; }
+.field input {
+  width: 100%; height: 44px; border-radius: 10px;
+  border: 1px solid var(--line-strong); background: var(--bg-raised);
+  color: var(--text-high); font: inherit; font-size: 14px; padding: 0 12px;
+}
+.field input:focus { outline: none; border-color: var(--brand); }
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sheet-actions { display: flex; gap: 10px; margin-top: 18px; }
+.sheet-actions .ghost-btn { flex: 1; }
+.sheet-actions .primary-btn { flex: 1.4; }
+.toast {
+  position: absolute; left: 24px; right: 24px; bottom: 108px;
+  background: var(--text-high); color: var(--bg-base);
+  border-radius: 12px; padding: 12px 16px; font-size: 12px; font-weight: 500;
+  text-align: center; opacity: 0; pointer-events: none; transform: translateY(8px);
+  transition: all .2s; z-index: 20;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+@media (max-width: 430px) { body { padding: 12px 8px 30px; } }
+</style>
+</head>
+<body>
+
+<div class="stage-toolbar">
+  <div class="stage-title">QingLink · 工具模块与 PS5 工具高保真交互稿
+    <small>390 × 844 · 工具 Tab 可扩展网格 → 二级 PS5 工具 → 三级具体工具 · 仓库下载为通用能力</small>
+  </div>
+  <div class="chip-group" id="screenNav">
+    <button class="chip active" data-screen="s15">S15 工具面板</button>
+    <button class="chip" data-screen="s16">S16 PS5 工具</button>
+    <button class="chip" data-screen="s17">S17 扫描主机</button>
+    <button class="chip" data-screen="s18">S18 Web 管理面板</button>
+    <button class="chip" data-screen="s19">S19 仓库与下载</button>
+    <button class="chip" data-screen="s20">S20 仓库配置</button>
+    <button class="chip" data-screen="s21">S21 文件列表</button>
+    <button class="chip" data-screen="s22">S22 发送 payload</button>
+    <button class="chip" data-screen="s23">S23 离线破解网页</button>
+  </div>
+  <div class="chip-group">
+    <button class="chip" onclick="openSheet('ports')">端口配置弹层</button>
+    <button class="chip" onclick="openSheet('custom')">自定义入口弹层</button>
+    <button class="chip active" id="themeBtn" onclick="toggleTheme()">亮色</button>
+  </div>
+</div>
+
+<div class="stage-wrap">
+
+<div class="phone" id="phone">
+  <div class="status-bar"><span>9:41</span>
+    <div class="status-icons">
+      <svg width="17" height="12" viewBox="0 0 17 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="4.5" y="6" width="3" height="6" rx="1"/><rect x="9" y="3" width="3" height="9" rx="1"/><rect x="13.5" y="0" width="3" height="12" rx="1"/></svg>
+      <svg width="15" height="12" viewBox="0 0 15 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 4.5a9 9 0 0 1 13 0M3.5 7a5.5 5.5 0 0 1 8 0"/><circle cx="7.5" cy="10" r="1" fill="currentColor" stroke="none"/></svg>
+      <svg width="24" height="12" viewBox="0 0 24 12" fill="none"><rect x="1" y="1" width="19" height="10" rx="2.5" stroke="currentColor" stroke-width="1.2"/><rect x="3" y="3" width="14" height="6" rx="1" fill="currentColor"/><path d="M21.5 4v4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </div>
+  </div>
+
+  <div class="top-bar" style="flex-direction:column;align-items:flex-start;justify-content:center;gap:2px" id="mainTop">
+    <div class="top-kicker">轻联 QingLink</div>
+    <div class="top-title">工具</div>
+  </div>
+  <div class="top-bar sub-top" id="subTop" style="display:none">
+    <button class="icon-btn" onclick="back()" aria-label="返回">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div class="top-title" id="subTitle" style="font-size:18px;line-height:26px;flex:1">页面</div>
+    <button class="text-btn" id="subAction" onclick="topAction()">端口</button>
+  </div>
+
+  <!-- ===== 一级：S15 工具面板（数据驱动可扩展网格） ===== -->
+  <div class="screen active" id="s15">
+    <div class="section-title">工具</div>
+    <div class="tool-grid">
+      <div class="tool-tile" onclick="toast('进入「版本更新监控」')">
+        <span class="badge">2</span>
+        <div class="tile-icon tone-violet">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5" fill="currentColor" stroke="none"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">版本更新监控</div>
+          <div class="row-sub">GitHub 仓库新版本</div>
+        </div>
+      </div>
+      <div class="tool-tile" onclick="go('s19')">
+        <div class="tile-icon tone-brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">仓库与下载</div>
+          <div class="row-sub">Release 文件存手机</div>
+        </div>
+      </div>
+      <div class="tool-tile" onclick="go('s16')">
+        <div class="tile-icon tone-info">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">PS5 工具</div>
+          <div class="row-sub">主机 · 面板 · Payload</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 二级：S16 PS5 工具 ===== -->
+  <div class="screen" id="s16">
+    <div class="card card-lg row row-tap" onclick="go('s17')">
+      <div class="tile-icon tone-brand">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
+      </div>
+      <div class="row-body">
+        <div class="row-title">PS5 主机</div>
+        <div class="row-sub" style="color:var(--brand)" id="hostSummary">192.168.1.26 · 已发现</div>
+        <div class="row-sub mono" id="hostServices">8084 · 5055</div>
+      </div>
+      <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+    </div>
+
+    <div class="section-title">管理入口</div>
+    <div class="card row row-tap" onclick="go('s18')">
+      <div class="tile-icon sm tone-info">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 9h4M7 13h8"/></svg>
+      </div>
+      <div class="row-body">
+        <div class="row-title">Web 管理面板</div>
+        <div class="row-sub">扫描发现的面板 · 自定义入口</div>
+      </div>
+      <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+    </div>
+    <div class="card row row-tap" onclick="go('s22')">
+      <div class="tile-icon sm tone-info">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+      </div>
+      <div class="row-body">
+        <div class="row-title">发送 payload</div>
+        <div class="row-sub">已下载或手机文件 → elfldr</div>
+      </div>
+      <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+    </div>
+    <div class="card row row-tap" onclick="go('s23')">
+      <div class="tile-icon sm tone-warn">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14 0M8.5 16.1a6 6 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+      </div>
+      <div class="row-body">
+        <div class="row-title">离线破解网页（14.00）</div>
+        <div class="row-sub">已缓存 26 个文件，可启动本机服务</div>
+      </div>
+      <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+    </div>
+  </div>
+
+  <!-- ===== 三级：S17 扫描本地主机 ===== -->
+  <div class="screen" id="s17">
+    <div class="status-strip" id="scanStatus">
+      <span class="dot"></span>
+      <div class="row-body">
+        <div class="row-title" style="font-size:13px" id="scanTitle">扫描完成 · 发现 2 台 PS5</div>
+        <div class="row-sub" id="scanSub" style="margin-top:1px">UDP 9302 · 常用工具端口与自定义端口</div>
+      </div>
+      <button class="pill-btn ghost" onclick="rescan()">扫描</button>
+    </div>
+
+    <div class="section-title">局域网主机</div>
+    <div class="card">
+      <div class="row">
+        <div class="tile-icon tone-brand">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">PS5 <span class="badge" style="margin-left:6px">就绪</span></div>
+          <div class="row-sub mono" style="color:var(--brand)">192.168.1.26</div>
+        </div>
+        <button class="pill-btn" id="selectBtn1" onclick="selectHost('192.168.1.26', '8084 · 5055 · 9090', 1)">已选择</button>
+      </div>
+      <div class="svc-row">
+        <span class="svc-chip">8084 Payload Manager</span>
+        <span class="svc-chip">5055 HEN / Toolbox</span>
+        <span class="svc-chip">9090 etaHEN DPI</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <div class="tile-icon tone-warn">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">PS5 <span class="badge warn" style="margin-left:6px">待机</span></div>
+          <div class="row-sub mono">192.168.1.31</div>
+        </div>
+        <button class="pill-btn ghost" id="selectBtn2" onclick="selectHost('192.168.1.31', '无在线服务', 2)">选择</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 三级：S18 Web 管理面板 ===== -->
+  <div class="screen" id="s18">
+    <div class="status-strip">
+      <span class="dot" id="probeDot"></span>
+      <div class="row-body">
+        <div class="row-title" style="font-size:13px">PS5 · <span id="panelIp">192.168.1.26</span></div>
+        <div class="row-sub" id="probeText" style="margin-top:1px">点击「探测」检查面板状态</div>
+      </div>
+      <button class="pill-btn ghost" onclick="probe()">探测</button>
+    </div>
+    <div class="section-title">发现的面板</div>
+    <div class="card">
+      <div class="row">
+        <div class="tile-icon sm tone-info">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3M7 9h4M7 13h8"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">Payload Manager</div>
+          <div class="row-sub mono" id="discoveredUrl1">http://192.168.1.26:8084/</div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div style="display:flex;gap:8px">
+        <button class="pill-btn" style="flex:1" onclick="toast('打开面板')">打开</button>
+        <button class="pill-btn ghost" style="flex:1" onclick="toast('已复制面板地址')">复制地址</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <div class="tile-icon sm tone-violet">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/><rect x="13" y="3" width="8" height="8" rx="2"/><path d="M8 8h2M8 12h2M8 16h2"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">HEN / Toolbox</div>
+          <div class="row-sub mono" id="discoveredUrl2">http://192.168.1.26:5055/</div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div style="display:flex;gap:8px">
+        <button class="pill-btn" style="flex:1" onclick="toast('打开面板')">打开</button>
+        <button class="pill-btn ghost" style="flex:1" onclick="toast('已复制面板地址')">复制地址</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <div class="tile-icon sm tone-warn">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4.5v11L12 22l-8-4.5v-11L12 2z"/><circle cx="12" cy="12" r="3"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">自定义 · Kraken Web UI</div>
+          <div class="row-sub mono" id="customUrl1">http://192.168.1.26:9090/tools</div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div style="display:flex;gap:8px">
+        <button class="pill-btn" style="flex:1" onclick="toast('打开自定义入口')">打开</button>
+        <button class="pill-btn ghost" style="flex:1" onclick="toast('已复制面板地址')">复制地址</button>
+      </div>
+    </div>
+    <button class="ghost-btn" style="width:100%" onclick="openSheet('custom')">管理自定义入口</button>
+  </div>
+
+  <!-- ===== 三级：S19 仓库与下载（通用能力，非 PS5） ===== -->
+  <div class="screen" id="s19">
+    <div class="tab-row">
+      <button class="repo-chip active" onclick="switchTab(this,'repo')">仓库</button>
+      <button class="repo-chip" onclick="switchTab(this,'files')">已下载（2）</button>
+    </div>
+    <div class="tab-panel active" id="tab-repo">
+      <div class="section-title">可下载的仓库（3）</div>
+      <div class="card row row-tap" onclick="go('s21')">
+        <div class="tile-icon sm tone-brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">itsPLK/ps5-payload-manager</div>
+          <div class="row-sub"><span class="badge">监控中</span> v1.4.2</div>
+        </div>
+        <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+      </div>
+      <div class="card row row-tap" onclick="go('s21')">
+        <div class="tile-icon sm tone-violet">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">BreadJS/elnino</div>
+          <div class="row-sub"><span class="badge">监控中</span> v1.0.0</div>
+        </div>
+        <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+      </div>
+      <div class="card row row-tap" onclick="go('s21')">
+        <div class="tile-icon sm tone-brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">scene/hen-tools</div>
+          <div class="row-sub"><span class="badge muted">未监控</span></div>
+        </div>
+        <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+      </div>
+      <button class="primary-btn" style="margin-top:16px" onclick="go('s20')">仓库配置</button>
+    </div>
+    <div class="tab-panel" id="tab-files">
+      <div class="section-title">手机本地文件（2）</div>
+      <div class="card">
+        <div class="row">
+          <div class="tile-icon sm tone-brand">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+          </div>
+          <div class="row-body">
+            <div class="row-title">HEN-1.3.elf</div>
+            <div class="row-sub mono">1.2 MB · SHA256 7d21e4a9…</div>
+          </div>
+          <button class="icon-btn" style="width:44px;height:44px" onclick="toast('删除本地文件')" aria-label="删除">✕</button>
+        </div>
+        <div class="divider"></div>
+        <div class="row">
+          <div class="tile-icon sm tone-brand">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+          </div>
+          <div class="row-body">
+            <div class="row-title">elfldr-1.2.1.elf</div>
+            <div class="row-sub mono">412 KB · SHA256 b90c31d2…</div>
+          </div>
+          <button class="icon-btn" style="width:44px;height:44px" onclick="toast('删除本地文件')" aria-label="删除">✕</button>
+        </div>
+      </div>
+      <button class="ghost-btn" style="width:100%" onclick="go('s20')">仓库配置</button>
+    </div>
+  </div>
+
+  <!-- ===== 三级：S20 仓库配置（监控 / 可下载 双开关） ===== -->
+  <div class="screen" id="s20">
+    <div class="section-title">仓库（3）</div>
+    <div class="card" style="padding:10px 12px">
+      <div class="row" style="padding:6px 0">
+        <div class="row-body">
+          <div class="row-title">itsPLK/ps5-payload-manager</div>
+          <div class="row-sub" id="cfg1">监控 · 可下载</div>
+        </div>
+        <button class="pill-btn toggle-pill" onclick="toggleCfg(this,'cfg1')">监控</button>
+        <button class="pill-btn toggle-pill" onclick="toggleCfg(this,'cfg1')">可下载</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row" style="padding:6px 0">
+        <div class="row-body">
+          <div class="row-title">BreadJS/elnino</div>
+          <div class="row-sub" id="cfg2">监控 · 可下载</div>
+        </div>
+        <button class="pill-btn toggle-pill" onclick="toggleCfg(this,'cfg2')">监控</button>
+        <button class="pill-btn toggle-pill" onclick="toggleCfg(this,'cfg2')">可下载</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row" style="padding:6px 0">
+        <div class="row-body">
+          <div class="row-title">scene/hen-tools</div>
+          <div class="row-sub" id="cfg3">不监控 · 可下载</div>
+        </div>
+        <button class="pill-btn ghost toggle-pill" onclick="toggleCfg(this,'cfg3')">监控</button>
+        <button class="pill-btn toggle-pill" onclick="toggleCfg(this,'cfg3')">可下载</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row" style="padding:6px 0">
+        <div class="row-body">
+          <div class="row-title">owner/archive-repo</div>
+          <div class="row-sub" id="cfg4">不监控 · 不可下载</div>
+        </div>
+        <button class="pill-btn ghost toggle-pill" onclick="toggleCfg(this,'cfg4')">监控</button>
+        <button class="pill-btn ghost toggle-pill" onclick="toggleCfg(this,'cfg4')">可下载</button>
+        <button class="icon-btn" style="width:44px;height:44px" onclick="toast('删除仓库')" aria-label="删除">✕</button>
+      </div>
+    </div>
+    <button class="primary-btn" style="margin-top:16px" onclick="toast('添加 GitHub 仓库')">添加仓库</button>
+    <button class="ghost-btn" style="margin-top:8px" onclick="toast('监控与通道设置')">监控与通道设置</button>
+  </div>
+
+  <!-- ===== 三级：S21 Release 文件列表 ===== -->
+  <div class="screen" id="s21">
+    <div class="section-title">文件（4）</div>
+    <div class="card">
+      <div class="row">
+        <div class="tile-icon sm tone-brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">payload_manager.elf</div>
+          <div class="row-sub">v1.4.2 · 860 KB · SHA256 a3f8c9…</div>
+        </div>
+        <button class="pill-btn ghost" onclick="toast('已保存 · SHA-256 校验完成')">下载</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row">
+        <div class="tile-icon sm tone-brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">HEN-1.3.elf</div>
+          <div class="row-sub">v1.3.0 · 1.2 MB · SHA256 7d21e4…</div>
+        </div>
+        <span class="badge muted">已下载</span>
+      </div>
+      <div class="divider"></div>
+      <div class="row">
+        <div class="tile-icon sm tone-violet">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">checksums.sha256</div>
+          <div class="row-sub">v1.4.2 · 1.6 KB</div>
+        </div>
+        <button class="pill-btn ghost" onclick="toast('已保存 checksums.sha256')">下载</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row">
+        <div class="tile-icon sm tone-violet">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">release-notes.txt</div>
+          <div class="row-sub">v1.4.2 · 4.2 KB</div>
+        </div>
+        <button class="pill-btn ghost" onclick="toast('已保存 release-notes.txt')">下载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 三级：S22 发送 payload（单列表 + 贴底主操作） ===== -->
+  <div class="screen" id="s22">
+    <button class="ghost-btn" style="width:100%;height:48px" onclick="toast('从手机选择文件并导入')">＋ 手机文件</button>
+    <div class="section-title">已下载（2）</div>
+    <div class="card">
+      <div class="row row-tap" onclick="selectSendFile(this)">
+        <span class="dot" id="sendDot1"></span>
+        <div class="row-body">
+          <div class="row-title">HEN-1.3.elf</div>
+          <div class="row-sub mono">1.2 MB · SHA256 7d21e4a9…</div>
+        </div>
+        <button class="icon-btn" style="width:44px;height:44px" onclick="toast('删除本地文件')" aria-label="删除">✕</button>
+      </div>
+      <div class="divider"></div>
+      <div class="row row-tap" onclick="selectSendFile(this)">
+        <span class="dot off" id="sendDot2"></span>
+        <div class="row-body">
+          <div class="row-title">elfldr-1.2.1.elf</div>
+          <div class="row-sub mono">412 KB · SHA256 b90c31d2…</div>
+        </div>
+        <button class="icon-btn" style="width:44px;height:44px" onclick="toast('删除本地文件')" aria-label="删除">✕</button>
+      </div>
+    </div>
+    <div class="sticky-bar" id="sendBar">
+      <button class="primary-btn" onclick="toast('二次确认：发到 elfldr（9021）')">发到 elfldr</button>
+    </div>
+  </div>
+
+  <!-- ===== 三级：S23 离线破解网页 14.00 ===== -->
+  <div class="screen" id="s23">
+    <div class="card">
+      <div class="row">
+        <div class="tile-icon tone-brand">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">ElNino · 固件 14.00–14.42</div>
+          <div class="row-sub">已缓存 26 个文件 · 1.4 MB</div>
+          <div class="row-sub">2027-01-01 11:20 · commit 8c1d4a2e</div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div style="display:flex;gap:8px">
+        <button class="pill-btn" style="flex:1" onclick="toast('更新缓存')">更新缓存</button>
+        <button class="pill-btn ghost" onclick="toast('二次确认：清除缓存')">清除缓存</button>
+      </div>
+    </div>
+
+    <div class="highlight-card">
+      <div class="row">
+        <div class="tile-icon sm tone-brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14 0M8.5 16.1a6 6 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title" id="serverStatus">本机服务已启动</div>
+        </div>
+        <button class="pill-btn ghost" id="serverToggle" onclick="toggleServer()">停止</button>
+      </div>
+      <div class="url-box" id="serverUrl">http://192.168.1.8:8080/</div>
+      <button class="primary-btn" onclick="toast('已复制破解地址')">复制地址</button>
+    </div>
+  </div>
+
+  <div class="tabbar" id="tabbar">
+    <div class="tabbar-inner">
+      <button class="tab" onclick="toast('首页（示意）')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>首页
+      </button>
+      <button class="tab" onclick="toast('库（示意）')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>库
+      </button>
+      <button class="tab active" onclick="go('s15')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 1 3 3c0 .4-.1.8-.2 1.2a3 3 0 0 1 .9 5.2 3 3 0 0 1-2.7 4.1H10a3 3 0 0 1-2.7-4.1 3 3 0 0 1 .9-5.2A3 3 0 0 1 12 2z"/><path d="M8 20h8"/></svg>工具
+      </button>
+      <button class="tab" onclick="toast('更多（示意）')">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>更多
+      </button>
+    </div>
+  </div>
+
+  <!-- 弹层：端口配置 -->
+  <div class="sheet-mask" id="sheet-ports" onclick="if(event.target===this)closeSheets()">
+    <div class="sheet">
+      <div class="handle"></div>
+      <div class="sheet-head"><div class="sheet-title">端口配置</div>
+        <button class="icon-btn" style="width:32px;height:32px" onclick="closeSheets()" aria-label="关闭">✕</button>
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>面板端口 8084</label><input value="8084"></div>
+        <div class="field"><label>面板端口 5055</label><input value="5055"></div>
+        <div class="field"><label>elfldr 端口</label><input value="9021"></div>
+        <div class="field"><label>手机本机服务端口</label><input value="8080"></div>
+      </div>
+      <button class="primary-btn" onclick="closeSheets();toast('已保存')">保存配置</button>
+    </div>
+  </div>
+
+  <!-- 弹层：管理自定义入口 -->
+  <div class="sheet-mask" id="sheet-custom" onclick="if(event.target===this)closeSheets()">
+    <div class="sheet">
+      <div class="handle"></div>
+      <div class="sheet-head"><div class="sheet-title">自定义入口</div>
+        <button class="icon-btn" style="width:32px;height:32px" onclick="closeSheets()" aria-label="关闭">✕</button>
+      </div>
+      <div class="card" style="padding:10px 12px">
+        <div class="row" style="padding:6px 0">
+          <div class="row-body">
+            <div class="row-title">Kraken Web UI</div>
+            <div class="row-sub mono">9090 · /tools</div>
+          </div>
+          <button class="icon-btn" style="width:44px;height:44px" onclick="toast('删除自定义入口')" aria-label="删除">✕</button>
+        </div>
+      </div>
+      <div class="field"><label>名称</label><input placeholder="例如 Kraken Web UI"></div>
+      <div class="grid-2">
+        <div class="field"><label>端口</label><input inputmode="numeric" placeholder="9090"></div>
+        <div class="field"><label>路径</label><input placeholder="/"></div>
+      </div>
+      <div class="sheet-actions">
+        <button class="ghost-btn" onclick="closeSheets()">取消</button>
+        <button class="primary-btn" onclick="closeSheets();toast('已添加并参与端口探测')">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<div class="stage-caption">
+  <b>层级：</b>S15 一级工具 Tab（可扩展网格）→「仓库与下载 / 仓库配置」通用能力，与「PS5 工具」并列；S16 二级 PS5 工具 → S17/S18/S22/S23 三级具体工具。页面不放提示说明文案。
+  <b>面板探测：</b>内置常用工具端口目录仅供探测，扫描到才显示名称与地址；自定义入口同样仅在命中时展示，不手输 IP。
+  <b>下载与发送：</b>S20 逐库设置「监控 / 可下载」双开关；S19 下载 Release 全部文件到手机并在「已下载」查看；S22 从已下载或手机文件发到 elfldr（不做通用面板上传）；S23 仅缓存卡片含「更新缓存」。
+</div>
+
+</div>
+
+<script>
+const titles = { s16: 'PS5 工具', s17: '扫描本地主机', s18: 'Web 管理面板', s19: '仓库与下载', s20: '仓库配置', s21: 'Release 文件列表', s22: '发送 payload', s23: '离线破解网页' };
+const subActions = { s16: '端口', s17: '端口', s18: '端口', s19: '', s20: '', s21: '', s22: '', s23: '' };
+let current = 's15', toastTimer = null, serverOn = true, probed = false, selectedHost = 1, scanTimer = null;
+
+function go(id) {
+  current = id;
+  document.querySelectorAll('.screen').forEach(el => el.classList.toggle('active', el.id === id));
+  document.querySelectorAll('#screenNav .chip').forEach(el => el.classList.toggle('active', el.dataset.screen === id));
+  const isRoot = id === 's15';
+  document.getElementById('mainTop').style.display = isRoot ? 'flex' : 'none';
+  document.getElementById('subTop').style.display = isRoot ? 'none' : 'flex';
+  document.getElementById('tabbar').style.display = isRoot ? 'flex' : 'none';
+  if (!isRoot) {
+    document.getElementById('subTitle').textContent = titles[id];
+    document.getElementById('subAction').textContent = subActions[id];
+    document.getElementById('subAction').style.display = subActions[id] ? '' : 'none';
+  }
+  closeSheets();
+}
+function back() { go(current === 's16' ? 's15' : 's16'); }
+function topAction() {
+  if (current === 's16' || current === 's17' || current === 's18') openSheet('ports');
+}
+function switchTab(btn, name) {
+  btn.parentElement.querySelectorAll('.repo-chip').forEach(c => c.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('#s19 .tab-panel').forEach(p => p.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+}
+function toggleCfg(btn, subId) {
+  const on = btn.classList.contains('pill-btn') && !btn.classList.contains('ghost');
+  btn.classList.toggle('ghost', on);
+  const isMonitor = btn.textContent === '监控';
+  const el = document.getElementById(subId);
+  const parts = el.textContent.split(' · ');
+  if (isMonitor) parts[0] = on ? '不监控' : '监控';
+  else parts[1] = on ? '不可下载' : '可下载';
+  el.textContent = parts.join(' · ');
+}
+function selectSendFile(row) {
+  ['1', '2'].forEach(i => document.getElementById('sendDot' + i).classList.add('off'));
+  const dots = row.querySelectorAll('.dot');
+  if (dots.length) dots[0].classList.remove('off');
+}
+function openSheet(id) { document.getElementById('sheet-' + id).classList.add('open'); }
+function closeSheets() { document.querySelectorAll('.sheet-mask').forEach(el => el.classList.remove('open')); }
+function toggleTheme() {
+  const root = document.documentElement;
+  const light = root.dataset.theme === 'light';
+  root.dataset.theme = light ? 'dark' : 'light';
+  const btn = document.getElementById('themeBtn');
+  btn.textContent = light ? '暗色' : '亮色';
+  btn.classList.toggle('active', light);
+}
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+function selectOnly(el) {
+  el.parentElement.querySelectorAll('.repo-chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+}
+function rescan() {
+  clearTimeout(scanTimer);
+  document.getElementById('scanStatus').innerHTML =
+    '<span class="spinner"></span><div class="row-body"><div class="row-title" style="font-size:13px">正在扫描本地主机…</div>' +
+    '<div class="row-sub" style="margin-top:1px">UDP 9302 广播</div></div><button class="pill-btn ghost" onclick="rescan()">扫描</button>';
+  scanTimer = setTimeout(() => {
+    document.getElementById('scanStatus').innerHTML =
+      '<span class="dot"></span><div class="row-body"><div class="row-title" style="font-size:13px">扫描完成 · 发现 2 台 PS5</div>' +
+      '<div class="row-sub" style="margin-top:1px">UDP 9302 · 常用工具端口与自定义端口</div></div>' +
+      '<button class="pill-btn ghost" onclick="rescan()">扫描</button>';
+    toast('扫描完成');
+  }, 900);
+}
+function selectHost(ip, services, idx) {
+  selectedHost = idx;
+  document.getElementById('selectBtn1').textContent = idx === 1 ? '已选择' : '选择';
+  document.getElementById('selectBtn1').className = idx === 1 ? 'pill-btn' : 'pill-btn ghost';
+  document.getElementById('selectBtn2').textContent = idx === 2 ? '已选择' : '选择';
+  document.getElementById('selectBtn2').className = idx === 2 ? 'pill-btn' : 'pill-btn ghost';
+  document.getElementById('hostSummary').textContent = ip + ' · 已发现';
+  document.getElementById('hostServices').textContent = services;
+  document.getElementById('panelIp').textContent = ip;
+  document.getElementById('discoveredUrl1').textContent = 'http://' + ip + ':8084/';
+  document.getElementById('discoveredUrl2').textContent = 'http://' + ip + ':5055/';
+  document.getElementById('customUrl1').textContent = 'http://' + ip + ':9090/tools';
+  go('s16');
+}
+function probe() {
+  probed = !probed;
+  document.getElementById('probeDot').classList.toggle('off', !probed);
+  document.getElementById('probeText').textContent = probed
+    ? '在线 · 面板已响应 v1.4.2' : '连接失败';
+}
+function toggleServer() {
+  serverOn = !serverOn;
+  document.getElementById('serverStatus').textContent = serverOn ? '本机服务已启动' : '本机服务已停止';
+  document.getElementById('serverUrl').textContent = serverOn ? 'http://192.168.1.8:8080/' : 'http://<手机IP>:8080/';
+  document.getElementById('serverToggle').textContent = serverOn ? '停止' : '启动';
+}
+</script>
+</body>
+</html>

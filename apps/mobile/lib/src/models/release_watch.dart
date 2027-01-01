@@ -60,11 +60,11 @@ class ReleaseWatchSettings {
   }
 
   Map<String, Object?> toJson() => {
-        'intervalHours': intervalHours,
-        'channel': channel.name,
-        'customPrefix': customPrefix,
-        'lastSuccessChannel': lastSuccessChannel,
-      };
+    'intervalHours': intervalHours,
+    'channel': channel.name,
+    'customPrefix': customPrefix,
+    'lastSuccessChannel': lastSuccessChannel,
+  };
 
   factory ReleaseWatchSettings.fromJson(Map<String, Object?> json) {
     ReleaseWatchChannel? channel;
@@ -117,22 +117,22 @@ class WatchedRelease {
   String get displayTitle => title.trim().isEmpty ? tag : title.trim();
 
   Map<String, Object?> toJson() => {
-        'tag': tag,
-        'title': title,
-        'publishedAt': publishedAt,
-        'notes': notes,
-        'htmlUrl': htmlUrl,
-        'prerelease': prerelease,
-      };
+    'tag': tag,
+    'title': title,
+    'publishedAt': publishedAt,
+    'notes': notes,
+    'htmlUrl': htmlUrl,
+    'prerelease': prerelease,
+  };
 
   factory WatchedRelease.fromJson(Map<String, Object?> json) => WatchedRelease(
-        tag: json['tag'] as String? ?? '',
-        title: json['title'] as String? ?? '',
-        publishedAt: json['publishedAt'] as String? ?? '',
-        notes: json['notes'] as String? ?? '',
-        htmlUrl: json['htmlUrl'] as String? ?? '',
-        prerelease: json['prerelease'] == true,
-      );
+    tag: json['tag'] as String? ?? '',
+    title: json['title'] as String? ?? '',
+    publishedAt: json['publishedAt'] as String? ?? '',
+    notes: json['notes'] as String? ?? '',
+    htmlUrl: json['htmlUrl'] as String? ?? '',
+    prerelease: json['prerelease'] == true,
+  );
 }
 
 /// 一个被观察的 GitHub 仓库及其本地缓存的最新版本。
@@ -153,6 +153,8 @@ class WatchedRepo {
     this.lastError = '',
     this.unreadReleases = const [],
     this.initialized = false,
+    this.monitored = true,
+    this.downloadable = true,
   });
 
   /// 本地稳定 id，当前取 `owner/repo` 的小写形式。
@@ -184,6 +186,12 @@ class WatchedRepo {
   /// 是否已完成首次基线采样。
   final bool initialized;
 
+  /// 是否参与版本监控。
+  final bool monitored;
+
+  /// 是否出现在「仓库与下载」列表中，方便直接下载 Release 文件。
+  final bool downloadable;
+
   /// 界面展示的 `owner/repo`。
   String get slug => '$owner/$repo';
 
@@ -206,6 +214,8 @@ class WatchedRepo {
     bool clearError = false,
     List<WatchedRelease>? unreadReleases,
     bool? initialized,
+    bool? monitored,
+    bool? downloadable,
   }) {
     return WatchedRepo(
       id: id,
@@ -223,27 +233,30 @@ class WatchedRepo {
       lastError: clearError ? '' : (lastError ?? this.lastError),
       unreadReleases: unreadReleases ?? this.unreadReleases,
       initialized: initialized ?? this.initialized,
+      monitored: monitored ?? this.monitored,
+      downloadable: downloadable ?? this.downloadable,
     );
   }
 
   Map<String, Object?> toJson() => {
-        'id': id,
-        'owner': owner,
-        'repo': repo,
-        'addedAt': addedAt,
-        'latestTag': latestTag,
-        'latestTitle': latestTitle,
-        'latestPublishedAt': latestPublishedAt,
-        'latestNotes': latestNotes,
-        'latestUrl': latestUrl,
-        'lastCheckedAt': lastCheckedAt,
-        'lastSuccessAt': lastSuccessAt,
-        'lastChannel': lastChannel,
-        'lastError': lastError,
-        'unreadReleases':
-            unreadReleases.map((item) => item.toJson()).toList(),
-        'initialized': initialized,
-      };
+    'id': id,
+    'owner': owner,
+    'repo': repo,
+    'addedAt': addedAt,
+    'latestTag': latestTag,
+    'latestTitle': latestTitle,
+    'latestPublishedAt': latestPublishedAt,
+    'latestNotes': latestNotes,
+    'latestUrl': latestUrl,
+    'lastCheckedAt': lastCheckedAt,
+    'lastSuccessAt': lastSuccessAt,
+    'lastChannel': lastChannel,
+    'lastError': lastError,
+    'unreadReleases': unreadReleases.map((item) => item.toJson()).toList(),
+    'initialized': initialized,
+    'monitored': monitored,
+    'downloadable': downloadable,
+  };
 
   factory WatchedRepo.fromJson(Map<String, Object?> json) {
     final rawUnread = json['unreadReleases'] as List<dynamic>? ?? [];
@@ -266,6 +279,8 @@ class WatchedRepo {
           .map(WatchedRelease.fromJson)
           .toList(),
       initialized: json['initialized'] == true,
+      monitored: json['monitored'] != false,
+      downloadable: json['downloadable'] != false,
     );
   }
 }

@@ -10,6 +10,7 @@
 docs/design/
 ├── DESIGN-SPEC.md          ← 本文件。token、尺寸、屏清单、代码映射
 ├── sheets-dark-light.pdf   ← 弹层 24 页（第 1~12 页暗色、13~24 页亮色，每页 2 组）
+├── ps5-tools-prototype.html ← 工具模块与 PS5 工具交互稿（S15~S23，已实现，暗/亮双主题；PNG 待导出）
 └── screens/
     ├── S01-home-dark.png   ← 单屏 2x 导出，文件名规则：S{两位序号}-{页面}-{dark|light}.png
     ├── S01-home-light.png
@@ -140,6 +141,27 @@ docs/design/
 | S12 | 扫描结果 | `S12-scan-result-{dark,light}.png` | `screens/scan_folder_screen.dart` |
 | S13 | 按键与信号 | `S13-keys-signals-{dark,light}.png` | `screens/ir/ir_command_screen.dart` |
 | S14 | 控制流程 | `S14-flows-{dark,light}.png` | `screens/ir/ir_macro_screen.dart` |
+
+### 工具模块与 PS5 工具屏（S15~S23，已实现）
+
+产品需求见 [`../ps5-tools-prd.md`](../ps5-tools-prd.md)，视觉基线见
+[`ps5-tools-prototype.html`](ps5-tools-prototype.html)（同样遵循上表 token 与尺寸；
+`screens/S15~S23-*.png` 待从交互稿导出）。工具 Tab 为数据驱动的可扩展网格；
+「仓库与下载」「仓库配置」「Release 文件列表」是通用 GitHub 能力，不属于 PS5。
+PS5 功能按三级收纳，主机由 UDP 9302 广播扫描发现（不手输 IP），内置常用工具端口目录
+仅用于探测、在线才展示，页面不放提示说明文案，底部 TabBar 只在一级页显示：
+
+| 屏 | 层级 | 名称 | 对应代码（`apps/mobile/lib/src/`） |
+|---|---|---|---|
+| S15 | 一级 | 工具面板（可扩展网格） | `screens/tools_tab.dart` |
+| S16 | 二级 | PS5 工具 | `screens/tools/ps5_tools_screen.dart` |
+| S17 | 三级 | 扫描本地主机 | `screens/tools/ps5_scan_screen.dart` |
+| S18 | 三级 | Web 管理面板 | `screens/tools/ps5_panels_screen.dart` |
+| S19 | 三级 | 仓库与下载（仓库 / 已下载） | `screens/downloads/repo_downloads_screen.dart`、`download_tiles.dart` |
+| S20 | 三级 | 仓库配置（监控 / 可下载） | `screens/downloads/repo_config_screen.dart` |
+| S21 | 三级 | Release 文件列表 | `screens/downloads/repo_release_files_screen.dart`、`download_tiles.dart` |
+| S22 | 三级 | 发送 payload | `screens/tools/ps5_send_screen.dart`、`ps5_send_tiles.dart` |
+| S23 | 三级 | 离线破解网页 14.00 | `screens/tools/ps5_exploit_screen.dart`、`ps5_exploit_cards.dart` |
 
 ### nsh 手柄面板（896 × 屏幕高度）
 

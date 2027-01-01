@@ -50,6 +50,7 @@ dependencies:
   image_picker: ^1.2.4
   # Release 更新日志按 Markdown 友好渲染
   flutter_markdown: ^0.7.7+1
+  file_picker: ^8.0.7
 
 dev_dependencies:
   flutter_test:

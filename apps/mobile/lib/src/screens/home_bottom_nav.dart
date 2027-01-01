@@ -1,4 +1,4 @@
-/// 主壳底部导航栏：悬浮胶囊条 + 首页 / 库 / 更多 三个 Tab 目标。
+/// 主壳底部导航栏：悬浮胶囊条 + 首页 / 库 / 工具 / 更多 四个 Tab 目标。
 ///
 /// 由主壳 `home_screen.dart` 装配，只负责导航外观与点击回传；
 /// Tab 内容与页面切换分别由 `home_tab.dart` 与主壳负责。
@@ -30,6 +30,7 @@ class HomeBottomNav extends StatelessWidget {
   static const _items = [
     _NavItem(Icons.home_outlined, Icons.home_rounded, '首页'),
     _NavItem(Icons.grid_view_outlined, Icons.grid_view_rounded, '库'),
+    _NavItem(Icons.build_circle_outlined, Icons.build_circle_rounded, '工具'),
     _NavItem(Icons.more_horiz_rounded, Icons.more_horiz_rounded, '更多'),
   ];
 

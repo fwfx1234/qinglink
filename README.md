@@ -76,6 +76,7 @@
   但真正发射红外需要手机自带红外发射器——没有该硬件的机型（含全部 iPhone）用不上这一块。
 - **不持有业务数据**：换手机、换桌面端、换系统用户，只要连的是同一台电脑，看到的就是
   同一份应用库和同一份常用列表。
+- **工具面板**：独立 Tab，集中放「版本更新监控」等本地与局域网工具，不放进「设置」。
 
 ## 下载安装
 
@@ -283,6 +284,9 @@ QingLink 是独立项目，不依赖 QingQi crate，也不向 QingQi 主程序�
 | [`protocol/README.md`](protocol/README.md) | 跨语言 DTO 说明与 schema / fixtures 的使用方式 |
 | [`apps/mobile/README.md`](apps/mobile/README.md) | 手机端配对、设置与开发说明 |
 | [`docs/design/DESIGN-SPEC.md`](docs/design/DESIGN-SPEC.md) | 界面规格：颜色令牌、字号、尺寸与屏 → 代码映射 |
+| [`docs/ps5-tools-prd.md`](docs/ps5-tools-prd.md) | 工具模块与 PS5 工具产品文档：通用仓库下载、端口探测、发送 payload 与离线破解网页（已实现，待真机验证） |
+| [`docs/ps5-tools-usability-review.md`](docs/ps5-tools-usability-review.md) | 手机端可用性评审：单手操作与服务生命周期问题、规范违背项及修订记录 |
+| [`docs/design/ps5-tools-prototype.html`](docs/design/ps5-tools-prototype.html) | S15~S23 高保真交互稿：可扩展工具网格、通用仓库下载、局域网端口探测与独立发送 payload、暗/亮双主题（已实现） |
 | [`AGENTS.md`](AGENTS.md) | **工程约束**：行数上限、文档同步映射、测试策略、完成定义 |
 | [`agent.md`](agent.md) | 代码审查口径：分级表、输出格式与升级条件 |
 

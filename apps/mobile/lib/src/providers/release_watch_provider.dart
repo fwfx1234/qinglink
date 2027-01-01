@@ -30,11 +30,19 @@ class ReleaseWatchState {
   final ReleaseWatchSettings settings;
   final bool checking;
 
-  /// 所有观察项尚未查看的更新总数。
-  int get unreadCount => watches.fold<int>(
-        0,
-        (sum, repo) => sum + repo.unreadReleases.length,
-      );
+  /// 处于监控状态的仓库。
+  List<WatchedRepo> get monitoredWatches =>
+      watches.where((item) => item.monitored).toList();
+
+  /// 允许在「仓库与下载」中展示的仓库。
+  List<WatchedRepo> get downloadableWatches =>
+      watches.where((item) => item.downloadable).toList();
+
+  /// 所有已监控仓库尚未查看的更新总数。
+  int get unreadCount => monitoredWatches.fold<int>(
+    0,
+    (sum, repo) => sum + repo.unreadReleases.length,
+  );
 
   ReleaseWatchState copyWith({
     List<WatchedRepo>? watches,
@@ -69,18 +77,25 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
     return loaded;
   }
 
-  GithubReleaseRepository get _repo => ref.read(githubReleaseRepositoryProvider);
+  GithubReleaseRepository get _repo =>
+      ref.read(githubReleaseRepositoryProvider);
 
   /// 添加仓库：先落盘占位，再立即抓取当前最新版本作为基线。
   ///
   /// 返回错误文案；成功返回 `null`。首次抓取不算「有新版本」。
-  Future<String?> addRepo(String rawInput) async {
+  Future<String?> addRepo(
+    String rawInput, {
+    bool monitored = true,
+    bool downloadable = true,
+  }) async {
     final target = parseGithubRepoTarget(rawInput);
-    if (target == null) return '请输入有效的 GitHub 仓库链接，例如 https://github.com/owner/repo';
+    if (target == null) {
+      return '请输入有效的 GitHub 仓库链接，例如 https://github.com/owner/repo';
+    }
     final current = _state;
     final id = target.slug.toLowerCase();
     if (current.watches.any((item) => item.id == id)) {
-      return '已经在观察 $id 了';
+      return '已经在仓库列表中了';
     }
     final now = DateTime.now().toUtc().toIso8601String();
     final entry = WatchedRepo(
@@ -89,20 +104,47 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
       repo: target.repo,
       addedAt: now,
       lastCheckedAt: now,
+      monitored: monitored,
+      downloadable: downloadable,
     );
     _set(current.copyWith(watches: [...current.watches, entry]));
     await _persist();
-    await checkRepo(id, force: true);
+    if (monitored) await checkRepo(id, force: true);
     final saved = _state.watches.firstWhere((item) => item.id == id);
     return saved.lastError.isEmpty ? null : saved.lastError;
   }
 
-  /// 删除一个观察项。
+  /// 切换某个仓库的监控开关；开启时立即采样一次最新版本作为基线。
+  Future<void> setMonitored(String id, bool monitored) async {
+    final current = _state;
+    final index = current.watches.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final watches = [...current.watches];
+    watches[index] = watches[index].copyWith(monitored: monitored);
+    _set(current.copyWith(watches: watches));
+    await _persist();
+    if (monitored) await checkRepo(id, force: true);
+  }
+
+  /// 切换某个仓库是否出现在下载列表中。
+  Future<void> setDownloadable(String id, bool downloadable) async {
+    final current = _state;
+    final index = current.watches.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final watches = [...current.watches];
+    watches[index] = watches[index].copyWith(downloadable: downloadable);
+    _set(current.copyWith(watches: watches));
+    await _persist();
+  }
+
+  /// 删除一个仓库条目。
   Future<void> removeRepo(String id) async {
     final current = _state;
-    _set(current.copyWith(
-      watches: current.watches.where((item) => item.id != id).toList(),
-    ));
+    _set(
+      current.copyWith(
+        watches: current.watches.where((item) => item.id != id).toList(),
+      ),
+    );
     await _persist();
   }
 
@@ -110,13 +152,12 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
   Future<void> checkAll({bool force = false}) async {
     if (state.isLoading) await future;
     final current = _state;
-    if (current.checking || current.watches.isEmpty) return;
+    final targets = current.monitoredWatches;
+    if (current.checking || targets.isEmpty) return;
     if (!force && !_anyIntervalElapsed(current)) return;
     _set(current.copyWith(checking: true));
     try {
-      await Future.wait(
-        current.watches.map((item) => checkRepo(item.id, force: true)),
-      );
+      await Future.wait(targets.map((item) => checkRepo(item.id, force: true)));
     } finally {
       // checkRepo 自身吞掉单条异常，这里只保证 checking 一定复位。
       _set(_state.copyWith(checking: false));
@@ -126,8 +167,9 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
 
   /// 是否至少有一个仓库已经超过检查间隔。
   bool _anyIntervalElapsed(ReleaseWatchState current) {
-    return current.watches.any(
-      (item) => _intervalElapsed(item.lastCheckedAt, current.settings.intervalHours),
+    return current.monitoredWatches.any(
+      (item) =>
+          _intervalElapsed(item.lastCheckedAt, current.settings.intervalHours),
     );
   }
 
@@ -165,10 +207,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
       _set(_state.copyWith(watches: watches, settings: settings));
     } catch (error) {
       final watches = [..._state.watches];
-      watches[index] = repo.copyWith(
-        lastCheckedAt: now,
-        lastError: '$error',
-      );
+      watches[index] = repo.copyWith(lastCheckedAt: now, lastError: '$error');
       _set(_state.copyWith(watches: watches));
     }
     await _persist();
@@ -218,10 +257,7 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
   }
 
   /// 只把发布时间晚于本地基线、且 tag 不同的 release 视为「有新版本」。
-  static bool _isNewerThanBaseline(
-    WatchedRelease candidate,
-    WatchedRepo repo,
-  ) {
+  static bool _isNewerThanBaseline(WatchedRelease candidate, WatchedRepo repo) {
     if (repo.latestTag.isEmpty) return true;
     if (candidate.tag == repo.latestTag) return false;
     final candidateTime = DateTime.tryParse(candidate.publishedAt);
@@ -236,9 +272,10 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
   Future<void> acknowledge(String id) async {
     final current = _state;
     final watches = current.watches
-        .map((item) => item.id == id
-            ? item.copyWith(unreadReleases: const [])
-            : item)
+        .map(
+          (item) =>
+              item.id == id ? item.copyWith(unreadReleases: const []) : item,
+        )
         .toList();
     _set(current.copyWith(watches: watches));
     await _persist();
@@ -252,15 +289,18 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
     String? customPrefix,
   }) async {
     final current = _state;
-    final channelChanged = channel != null && channel != current.settings.channel;
-    _set(current.copyWith(
-      settings: current.settings.copyWith(
-        intervalHours: intervalHours,
-        channel: channel,
-        customPrefix: customPrefix,
-        lastSuccessChannel: channelChanged ? '' : null,
+    final channelChanged =
+        channel != null && channel != current.settings.channel;
+    _set(
+      current.copyWith(
+        settings: current.settings.copyWith(
+          intervalHours: intervalHours,
+          channel: channel,
+          customPrefix: customPrefix,
+          lastSuccessChannel: channelChanged ? '' : null,
+        ),
       ),
-    ));
+    );
     await _persist();
   }
 
@@ -316,5 +356,5 @@ class ReleaseWatchNotifier extends AsyncNotifier<ReleaseWatchState> {
 /// Release 观察状态 provider。
 final releaseWatchProvider =
     AsyncNotifierProvider<ReleaseWatchNotifier, ReleaseWatchState>(
-  ReleaseWatchNotifier.new,
-);
+      ReleaseWatchNotifier.new,
+    );

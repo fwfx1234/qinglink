@@ -1,8 +1,10 @@
 package com.qinglink.mobile
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.ConsumerIrManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
@@ -111,5 +113,26 @@ class MainActivity : FlutterActivity() {
         // 的真实失败原因（如 INSTALL_PARSE_FAILED_NO_CERTIFICATES）带回来。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, InstallChannel.CHANNEL)
             .setMethodCallHandler(InstallChannel(this))
+
+        // PS5 破解网页本机服务的前台保活通道。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.qinglink.mobile/ps5_service")
+            .setMethodCallHandler { call, result ->
+                val intent = Intent(this, Ps5ForegroundService::class.java)
+                when (call.method) {
+                    "start" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        result.success(null)
+                    }
+                    "stop" -> {
+                        stopService(intent)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 }

@@ -163,6 +163,8 @@ class WsClient {
       // 焦点第一次进入输入框：手机端据此自动弹出键盘面板。同样必须在这里认领，
       // 否则会被当成"没有 request_id 的响应"静默丢弃。
       case 'focus_input':
+      // Steam 启动确认状态（handoff / launched / unconfirmed）。
+      case 'launch_state':
       case 'session_closed':
         return true;
       default:

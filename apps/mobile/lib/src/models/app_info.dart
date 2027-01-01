@@ -29,6 +29,10 @@ class LauncherItem {
   /// 置顶到手机首页。
   final bool pinned;
 
+  /// 是否为需要等待 Steam 拉起游戏进程的条目（`steam:<app_id>`，不含大屏幕模式）。
+  bool get isSteamGame =>
+      id.startsWith('steam:') && id != 'steam:bigpicture' && source.toLowerCase() == 'steam';
+
   const LauncherItem({
     required this.id,
     required this.name,

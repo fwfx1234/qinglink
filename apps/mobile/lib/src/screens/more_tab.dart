@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 
 import '../providers/auth_provider.dart';
 import '../providers/feature_facades.dart';
-import '../providers/release_watch_provider.dart';
 import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
 import '../utils/snackbar_extension.dart';
@@ -26,7 +25,6 @@ class MoreTab extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     // 用实时链路状态而不是粘滞的认证状态：PC 关机后不应再显示「已连接」。
     final connected = ref.watch(connectionReadyProvider);
-    final unreadCount = ref.watch(releaseWatchProvider).valueOrNull?.unreadCount ?? 0;
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         AppMetrics.pagePadding,
@@ -87,29 +85,6 @@ class MoreTab extends ConsumerWidget {
                 tone: AppColors.cyan,
                 title: '电视遥控',
                 onTap: () => _push(context, const TvRemoteScreen()),
-              ),
-              _MenuRow(
-                icon: Icons.rss_feed_rounded,
-                tone: AppColors.violet,
-                title: '版本更新监控',
-                subtitle: 'GitHub 新版本与更新日志',
-                trailing: unreadCount > 0
-                    ? Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.brandTint,
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                        ),
-                        child: Text(
-                          '$unreadCount',
-                          style: AppText.tiny.copyWith(color: palette.brand),
-                        ),
-                      )
-                    : null,
-                onTap: () => context.push(AppRoutes.releaseWatch),
               ),
               _MenuRow(
                 icon: Icons.health_and_safety_outlined,
@@ -229,7 +204,6 @@ class _MenuRow extends StatelessWidget {
     required this.tone,
     required this.title,
     this.subtitle,
-    this.trailing,
     this.onTap,
     this.isLast = false,
   });
@@ -238,7 +212,6 @@ class _MenuRow extends StatelessWidget {
   final Color tone;
   final String title;
   final String? subtitle;
-  final Widget? trailing;
   final VoidCallback? onTap;
   final bool isLast;
 
@@ -250,7 +223,6 @@ class _MenuRow extends StatelessWidget {
       subtitle: subtitle,
       icon: icon,
       iconTone: tone,
-      trailing: trailing,
       tile: true,
       minHeight: AppMetrics.listRow,
       showChevron: true,

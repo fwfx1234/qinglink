@@ -7,6 +7,8 @@
 /apps/mobile/build/
 /apps/mobile/.flutter-plugins-dependencies
 /apps/mobile/android/.gradle/
+# Kotlin 编译器会话目录（.kotlin/sessions 等本地状态），属开发机产物。
+/apps/mobile/android/.kotlin/
 # Flutter 原生侧的中间产物目录（android/build 不在 /apps/mobile/build/ 覆盖范围内）。
 /apps/mobile/android/build/
 *.log

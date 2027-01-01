@@ -18,7 +18,7 @@ import '../providers/auth_provider.dart';
 import '../providers/favorites_controller.dart';
 import '../providers/ir_remote_provider.dart';
 import '../providers/input_controller.dart';
-import '../providers/launcher_controller.dart';
+import '../providers/launch_feedback.dart';
 import '../providers/feature_facades.dart';
 import '../providers/system_controller.dart';
 import '../providers/library_controller.dart';
@@ -32,6 +32,7 @@ import 'home_common_apps.dart';
 import 'home_quick_actions.dart';
 import 'home_status.dart';
 import 'home_status_card.dart';
+import 'launch_outcome_ui.dart';
 
 class HomeTab extends ConsumerStatefulWidget {
   final WakeState wakeState;
@@ -250,14 +251,14 @@ class _HomeTabState extends ConsumerState<HomeTab> {
     WidgetRef ref,
     LauncherItem app,
   ) async {
-    try {
-      await ref.read(launcherControllerProvider).launch(app.id);
+    final outcome = await ref
+        .read(launchFeedbackProvider.notifier)
+        .launch(id: app.id, name: app.name, steam: app.isSteamGame);
+    if (outcome.tone == LaunchTone.success) {
       await ref.read(settingsProvider.notifier).setLastUsedLauncher(app.id);
       await ref.read(libraryControllerProvider.notifier).refreshRecent();
-      if (context.mounted) context.showSuccessSnackBar('正在启动 ${app.name}');
-    } catch (error) {
-      if (context.mounted) context.showErrorSnackBar('启动失败: $error');
     }
+    if (context.mounted) showLaunchOutcome(context, outcome);
   }
 
   void _sendShortcut(BuildContext context, WidgetRef ref, String label) {

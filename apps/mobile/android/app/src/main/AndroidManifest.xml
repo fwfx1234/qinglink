@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.TRANSMIT_IR" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- PS5 破解网页本机 HTTP 服务切后台保活。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 应用内更新：Android 8+ 安装 APK 需要该权限；是否允许由用户在系统设置里决定。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
@@ -40,6 +44,10 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <service
+            android:name=".Ps5ForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- PackageInstaller 的安装结果落点。PendingIntent 由本应用自己发出，
              所以 exported=false 就能收到，不对外暴露。 -->
         <receiver
