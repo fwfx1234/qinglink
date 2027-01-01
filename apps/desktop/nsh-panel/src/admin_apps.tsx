@@ -1,5 +1,5 @@
 /** 管理窗口「应用与游戏」页：列表、图标、搜索、添加与右侧详情操作。 */
-import { Scroll, Text, View } from "nsh";
+import { List, Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   action,
@@ -190,7 +190,21 @@ function appDetail(props: { item: any; icon?: string }) {
   );
 }
 
+/** 右侧详情：独立绑定作用域里读选中态与图标，选中/图标变化只重建这一小块，
+ * 不再把整个内容区（含列表）拖进来重渲染。 */
+function appDetailPanel() {
+  const page = apps();
+  if (page === null) return null;
+  const id = selectedId();
+  const icons = appIcons();
+  const selected = listItems(page).find((item: any) => item.id === id) ?? null;
+  return appDetail({ item: selected, icon: selected ? icons[selected.id] : undefined });
+}
+
 export function appsPage() {
+  // 函数体只读数据级信号（apps / error）：列表数据变化本来就该重建页面；
+  // 图标与选中态挪进 JSX 绑定（见 List children 与 appDetailPanel），
+  // 避免「图标到达 / 点选条目」触发整页重建、丢掉列表滚动位置。
   const page = apps();
   const failure = error();
   if (page === null) {
@@ -203,14 +217,11 @@ export function appsPage() {
     );
   }
   const list = listItems(page);
-  const icons = appIcons();
-  const selected = list.find((item: any) => item.id === selectedId()) ?? null;
-  const stats = snapshot()?.catalog ?? {};
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <RowActions style={{ marginBottom: 12, alignItems: "center" }}>
-        {kindTab({ kind: "game", label: "游戏", count: String(stats?.game?.total ?? "—") })}
-        {kindTab({ kind: "app", label: "应用", count: String(stats?.app?.total ?? "—") })}
+        {kindTab({ kind: "game", label: "游戏", count: String(snapshot()?.catalog?.game?.total ?? "—") })}
+        {kindTab({ kind: "app", label: "应用", count: String(snapshot()?.catalog?.app?.total ?? "—") })}
         <View style={{ flex: 1 }} />
         <Button
           label="重新扫描该类别"
@@ -251,29 +262,32 @@ export function appsPage() {
 
       <View style={{ flex: 1, flexDirection: "row", gap: 14, minHeight: 0 }}>
         <View style={{ flex: 1.35, minHeight: 0 }}>
-          {list.length === 0 ? (
-            <Card>
-              <EmptyBlock
-                title="该类别下没有条目"
-                detail="可填写上方路径手动添加，或在手机端添加后回到这里点「查询」"
-              />
-            </Card>
-          ) : (
-            <Scroll style={{ flex: 1 }}>
-              {list.map((item: any) => (
-                <AppRow
-                  item={item}
-                  icon={icons[item.id]}
-                  selected={selectedId() === item.id}
-                  onPress={() => selectApp(item)}
+          <List
+            style={{ flex: 1 }}
+            each={list}
+            estimatedItemSize={70}
+            keyExtractor={(item: any) => String(item.id)}
+            empty={(
+              <Card>
+                <EmptyBlock
+                  title="该类别下没有条目"
+                  detail="可填写上方路径手动添加，或在手机端添加后回到这里点「查询」"
                 />
-              ))}
-            </Scroll>
-          )}
+              </Card>
+            )}
+            children={(item: () => any) => (
+              <AppRow
+                item={item()}
+                icon={appIcons()[item().id]}
+                selected={selectedId() === item().id}
+                onPress={() => selectApp(item())}
+              />
+            )}
+          />
         </View>
         <View style={{ width: 360, minHeight: 0 }}>
           <Scroll style={{ flex: 1 }}>
-            {appDetail({ item: selected, icon: selected ? icons[selected.id] : undefined })}
+            {appDetailPanel()}
           </Scroll>
         </View>
       </View>

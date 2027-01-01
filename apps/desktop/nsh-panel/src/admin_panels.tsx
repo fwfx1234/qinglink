@@ -1,5 +1,5 @@
 /** 管理窗口「设备与配对」与「日志」页。 */
-import { Scroll, Text, View } from "nsh";
+import { List, Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import {
   action,
@@ -188,15 +188,20 @@ export function logsPage() {
       <Text style={{ color: C.muted, fontSize: 12, marginBottom: 9 }}>
         共 {total} 条匹配记录 · 已显示最近 {list.length} 条 · 磁盘日志文件保留
       </Text>
-      <Scroll style={{ flex: 1 }}>
-        {list.length === 0 ? (
+      {/* 日志最多 150 条且每行都带样式与多段文本：用虚拟化 List 只挂载视口附近
+          的行，滚动与刷新不再整表重建（与快捷面板进程页同一做法）。 */}
+      <List
+        style={{ flex: 1 }}
+        each={list}
+        estimatedItemSize={80}
+        keyExtractor={(entry: any, index: number) => `${index}:${entry?.timestamp_ms ?? 0}`}
+        empty={(
           <Card>
             <EmptyBlock title="没有匹配的日志" detail="调整关键字后重新查询，或等待产生新日志" />
           </Card>
-        ) : (
-          list.map((entry: any) => <LogRow entry={entry} />)
         )}
-      </Scroll>
+        children={(item: () => any) => <LogRow entry={item()} />}
+      />
     </View>
   );
 }

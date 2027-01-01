@@ -204,6 +204,31 @@ function pendingIconItems(items: any[]): { id: string; has_icon: boolean; icon_u
 /** 每次 reload 递增；切分区或再次刷新后，旧请求的结果不再写回信号。 */
 let reloadSeq = 0;
 
+/** 图标分批写回：每批最多 20 个、批间隔 60ms，避免一次写回让列表同一帧挂载全部图片。 */
+const ICON_BATCH_SIZE = 20;
+const ICON_BATCH_GAP_MS = 60;
+
+/** 逐批写回图标信号并登记版本；令牌过期（切页/再次刷新）立即停止。 */
+async function applyIconBatches(
+  token: number,
+  items: { id: string; has_icon: boolean; icon_updated_at: number | null }[],
+  icons: Record<string, string>,
+): Promise<void> {
+  for (let start = 0; start < items.length; start += ICON_BATCH_SIZE) {
+    if (token !== reloadSeq) return;
+    const chunk: Record<string, string> = {};
+    for (const item of items.slice(start, start + ICON_BATCH_SIZE)) {
+      if (icons[item.id]) {
+        chunk[item.id] = icons[item.id];
+        iconVersions.set(item.id, item.icon_updated_at);
+      }
+    }
+    if (Object.keys(chunk).length === 0) continue;
+    appIcons.update((previous) => ({ ...previous, ...chunk }));
+    await new Promise((resolve) => setTimeout(resolve, ICON_BATCH_GAP_MS));
+  }
+}
+
 export async function reload(): Promise<void> {
   const token = ++reloadSeq;
   const current = section();
@@ -226,10 +251,7 @@ export async function reload(): Promise<void> {
     if (!response || token !== reloadSeq) return;
     const icons = (response as any)?.icons;
     if (icons && typeof icons === "object") {
-      for (const item of iconItems) {
-        if (icons[item.id]) iconVersions.set(item.id, item.icon_updated_at);
-      }
-      appIcons.update((previous) => ({ ...previous, ...icons }));
+      await applyIconBatches(token, iconItems, icons as Record<string, string>);
     }
     return;
   }

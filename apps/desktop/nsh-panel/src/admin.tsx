@@ -110,9 +110,6 @@ function nav() {
 }
 
 function header() {
-  const status = message();
-  const launch = adminLaunchLabel();
-  const failed = status.startsWith("失败");
   return (
     <View
       style={{
@@ -124,16 +121,31 @@ function header() {
         <Text style={{ color: C.text, fontSize: 24, fontWeight: "bold" }}>{SECTION_LABEL[section()]}</Text>
         <Text style={{ color: C.muted, fontSize: 12, marginTop: 4 }}>{SECTION_SUBTITLE[section()]}</Text>
       </View>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, maxWidth: 460 }}>
-        {busy() ? <BadgePill label="处理中…" tone="gold" /> : null}
-        {launch
-          ? <BadgePill label={launch} tone="gold" />
-          : status
-            ? <BadgePill label={status} tone={failed ? "danger" : "accent"} />
-            : null}
-      </View>
+      <StatusPills />
     </View>
   );
+}
+
+/**
+ * 顶栏状态胶囊区：作为 JSX 组件挂在独立响应式根上，busy / 提示 / 启动进度的
+ * 更新只重跑这一小块里的绑定——启动期间每 250ms 的 tick 不再牵动整窗。
+ */
+function StatusPills() {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, maxWidth: 460 }}>
+      {busy() ? <BadgePill label="处理中…" tone="gold" /> : null}
+      {statusPill()}
+    </View>
+  );
+}
+
+/** 启动进度优先：有启动态显示进度胶囊，否则显示最近提示（错误加危险语气）。 */
+function statusPill() {
+  const launch = adminLaunchLabel();
+  if (launch) return <BadgePill label={launch} tone="gold" />;
+  const status = message();
+  if (!status) return null;
+  return <BadgePill label={status} tone={status.startsWith("失败") ? "danger" : "accent"} />;
 }
 
 /** 顶栏状态胶囊：允许长消息换行，避免把标题挤出去。 */

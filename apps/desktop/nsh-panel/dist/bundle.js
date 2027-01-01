@@ -388,6 +388,26 @@ function pendingIconItems(items) {
 }
 /** 每次 reload 递增；切分区或再次刷新后，旧请求的结果不再写回信号。 */
 let reloadSeq = 0;
+/** 图标分批写回：每批最多 20 个、批间隔 60ms，避免一次写回让列表同一帧挂载全部图片。 */
+const ICON_BATCH_SIZE = 20;
+const ICON_BATCH_GAP_MS = 60;
+/** 逐批写回图标信号并登记版本；令牌过期（切页/再次刷新）立即停止。 */
+async function applyIconBatches(token, items, icons) {
+	for (let start = 0; start < items.length; start += ICON_BATCH_SIZE) {
+		if (token !== reloadSeq) return;
+		const chunk = {};
+		for (const item of items.slice(start, start + ICON_BATCH_SIZE)) if (icons[item.id]) {
+			chunk[item.id] = icons[item.id];
+			iconVersions.set(item.id, item.icon_updated_at);
+		}
+		if (Object.keys(chunk).length === 0) continue;
+		appIcons.update((previous) => ({
+			...previous,
+			...chunk
+		}));
+		await new Promise((resolve) => setTimeout(resolve, ICON_BATCH_GAP_MS));
+	}
+}
 async function reload() {
 	const token = ++reloadSeq;
 	const current = section();
@@ -411,13 +431,7 @@ async function reload() {
 		const response = await invokeQuiet("admin_app_icons", { items: iconItems }, 15e3);
 		if (!response || token !== reloadSeq) return;
 		const icons = response?.icons;
-		if (icons && typeof icons === "object") {
-			for (const item of iconItems) if (icons[item.id]) iconVersions.set(item.id, item.icon_updated_at);
-			appIcons.update((previous) => ({
-				...previous,
-				...icons
-			}));
-		}
+		if (icons && typeof icons === "object") await applyIconBatches(token, iconItems, icons);
 		return;
 	}
 	if (current === "devices") {
@@ -1495,6 +1509,19 @@ function appDetail(props) {
 		return __nsh_hv11;
 	})();
 }
+/** 右侧详情：独立绑定作用域里读选中态与图标，选中/图标变化只重建这一小块，
+* 不再把整个内容区（含列表）拖进来重渲染。 */
+function appDetailPanel() {
+	const page = apps();
+	if (page === null) return null;
+	const id = selectedId();
+	const icons = appIcons();
+	const selected = listItems(page).find((item) => item.id === id) ?? null;
+	return appDetail({
+		item: selected,
+		icon: selected ? icons[selected.id] : void 0
+	});
+}
 function appsPage() {
 	const page = apps();
 	const failure = error();
@@ -1505,10 +1532,7 @@ function appsPage() {
 			refresh();
 		}
 	});
-	const list = listItems(page);
-	const icons = appIcons();
-	const selected = list.find((item) => item.id === selectedId()) ?? null;
-	const stats = snapshot()?.catalog ?? {};
+	const list$2 = listItems(page);
 	return (() => {
 		const __nsh_hv28 = element("view");
 		prop(__nsh_hv28, "style", {
@@ -1580,40 +1604,43 @@ function appsPage() {
 			flex: 1.35,
 			minHeight: 0
 		});
-		insert(__nsh_hv35, () => list.length === 0 ? component(Card, { get children() {
-			return component(EmptyBlock, {
-				title: "该类别下没有条目",
-				detail: "可填写上方路径手动添加，或在手机端添加后回到这里点「查询」"
-			});
-		} }) : (() => {
-			const __nsh_hv36 = element("scroll");
-			prop(__nsh_hv36, "style", { flex: 1 });
-			insert(__nsh_hv36, () => list.map((item) => component(AppRow, {
-				item,
+		insert(__nsh_hv35, component(list, {
+			style: { flex: 1 },
+			each: list$2,
+			estimatedItemSize: 70,
+			keyExtractor: (item) => String(item.id),
+			get empty() {
+				return component(Card, { get children() {
+					return component(EmptyBlock, {
+						title: "该类别下没有条目",
+						detail: "可填写上方路径手动添加，或在手机端添加后回到这里点「查询」"
+					});
+				} });
+			},
+			children: (item) => component(AppRow, {
+				get item() {
+					return item();
+				},
 				get icon() {
-					return icons[item.id];
+					return appIcons()[item().id];
 				},
 				get selected() {
-					return selectedId() === item.id;
+					return selectedId() === item().id;
 				},
-				onPress: () => selectApp(item)
-			})));
-			return __nsh_hv36;
-		})());
-		const __nsh_hv37 = element("view");
-		prop(__nsh_hv37, "style", {
+				onPress: () => selectApp(item())
+			})
+		}));
+		const __nsh_hv36 = element("view");
+		prop(__nsh_hv36, "style", {
 			width: 360,
 			minHeight: 0
 		});
-		const __nsh_hv38 = element("scroll");
-		prop(__nsh_hv38, "style", { flex: 1 });
-		insert(__nsh_hv38, () => appDetail({
-			item: selected,
-			icon: selected ? icons[selected.id] : void 0
-		}));
-		append(__nsh_hv37, __nsh_hv38);
+		const __nsh_hv37 = element("scroll");
+		prop(__nsh_hv37, "style", { flex: 1 });
+		insert(__nsh_hv37, () => appDetailPanel());
+		append(__nsh_hv36, __nsh_hv37);
 		append(__nsh_hv34, __nsh_hv35);
-		append(__nsh_hv34, __nsh_hv37);
+		append(__nsh_hv34, __nsh_hv36);
 		append(__nsh_hv28, __nsh_hv29);
 		append(__nsh_hv28, __nsh_hv31);
 		append(__nsh_hv28, __nsh_hv34);
@@ -1627,12 +1654,12 @@ function appsPage() {
 					() => kindTab({
 						kind: "game",
 						label: "游戏",
-						count: String(stats?.game?.total ?? "—")
+						count: String(snapshot()?.catalog?.game?.total ?? "—")
 					}),
 					() => kindTab({
 						kind: "app",
 						label: "应用",
-						count: String(stats?.app?.total ?? "—")
+						count: String(snapshot()?.catalog?.app?.total ?? "—")
 					}),
 					clone(__nsh_ht0$1),
 					component(Button, {
@@ -2923,8 +2950,8 @@ function logsPage() {
 			refresh();
 		}
 	});
-	const list = listItems(page);
-	const total = typeof page?.total === "number" ? page.total : list.length;
+	const list$1 = listItems(page);
+	const total = typeof page?.total === "number" ? page.total : list$1.length;
 	return (() => {
 		const __nsh_hv22 = element("view");
 		prop(__nsh_hv22, "style", {
@@ -2972,24 +2999,32 @@ function logsPage() {
 		append(__nsh_hv25, __nsh_hv27);
 		append(__nsh_hv25, __nsh_hv28);
 		insert(__nsh_hv25, total, __nsh_hv27);
-		insert(__nsh_hv25, () => list.length, __nsh_hv28);
-		const __nsh_hv29 = element("scroll");
-		prop(__nsh_hv29, "style", { flex: 1 });
-		insert(__nsh_hv29, () => list.length === 0 ? component(Card, { get children() {
-			return component(EmptyBlock, {
-				title: "没有匹配的日志",
-				detail: "调整关键字后重新查询，或等待产生新日志"
-			});
-		} }) : list.map((entry) => component(LogRow, { entry })));
+		insert(__nsh_hv25, () => list$1.length, __nsh_hv28);
 		append(__nsh_hv22, __nsh_hv23);
 		append(__nsh_hv22, __nsh_hv25);
-		append(__nsh_hv22, __nsh_hv29);
 		insert(__nsh_hv22, component(ErrorBanner, {
 			text: failure,
 			onRetry: () => {
 				refresh();
 			}
 		}), __nsh_hv25);
+		insert(__nsh_hv22, component(list, {
+			style: { flex: 1 },
+			each: list$1,
+			estimatedItemSize: 80,
+			keyExtractor: (entry, index) => `${index}:${entry?.timestamp_ms ?? 0}`,
+			get empty() {
+				return component(Card, { get children() {
+					return component(EmptyBlock, {
+						title: "没有匹配的日志",
+						detail: "调整关键字后重新查询，或等待产生新日志"
+					});
+				} });
+			},
+			children: (item) => component(LogRow, { get entry() {
+				return item();
+			} })
+		}));
 		return __nsh_hv22;
 	})();
 }
@@ -3174,9 +3209,6 @@ function nav() {
 	})();
 }
 function header() {
-	const status = message$1();
-	const launch = adminLaunchLabel();
-	const failed = status.startsWith("失败");
 	return (() => {
 		const __nsh_hv19 = element("view");
 		prop(__nsh_hv19, "style", {
@@ -3203,6 +3235,17 @@ function header() {
 		insert(__nsh_hv22, () => SECTION_SUBTITLE[section()]);
 		append(__nsh_hv20, __nsh_hv21);
 		append(__nsh_hv20, __nsh_hv22);
+		append(__nsh_hv19, __nsh_hv20);
+		insert(__nsh_hv19, component(StatusPills, {}));
+		return __nsh_hv19;
+	})();
+}
+/**
+* 顶栏状态胶囊区：作为 JSX 组件挂在独立响应式根上，busy / 提示 / 启动进度的
+* 更新只重跑这一小块里的绑定——启动期间每 250ms 的 tick 不再牵动整窗。
+*/
+function StatusPills() {
+	return (() => {
 		const __nsh_hv23 = element("view");
 		prop(__nsh_hv23, "style", {
 			flexDirection: "row",
@@ -3213,17 +3256,25 @@ function header() {
 		insert(__nsh_hv23, [() => busy$1() ? component(BadgePill, {
 			label: "处理中…",
 			tone: "gold"
-		}) : null, () => launch ? component(BadgePill, {
-			label: launch,
-			tone: "gold"
-		}) : status ? component(BadgePill, {
-			label: status,
-			tone: failed ? "danger" : "accent"
-		}) : null]);
-		append(__nsh_hv19, __nsh_hv20);
-		append(__nsh_hv19, __nsh_hv23);
-		return __nsh_hv19;
+		}) : null, () => statusPill()]);
+		return __nsh_hv23;
 	})();
+}
+/** 启动进度优先：有启动态显示进度胶囊，否则显示最近提示（错误加危险语气）。 */
+function statusPill() {
+	const launch = adminLaunchLabel();
+	if (launch) return component(BadgePill, {
+		label: launch,
+		tone: "gold"
+	});
+	const status = message$1();
+	if (!status) return null;
+	return component(BadgePill, {
+		label: status,
+		get tone() {
+			return status.startsWith("失败") ? "danger" : "accent";
+		}
+	});
 }
 /** 顶栏状态胶囊：允许长消息换行，避免把标题挤出去。 */
 function BadgePill(props) {
