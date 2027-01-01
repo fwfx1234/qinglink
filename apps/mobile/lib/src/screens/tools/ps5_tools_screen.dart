@@ -31,12 +31,13 @@ class Ps5ToolsScreen extends ConsumerStatefulWidget {
 class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
   bool _waking = false;
 
-  Future<void> _editHost(Ps5ToolsConfig config) async {
+  Future<void> _editHost(Ps5ToolsConfig config, {String? error}) async {
     final input = await showPs5HostSheet(
       context,
       ip: config.selectedHostIp,
       name: config.selectedHostName,
       mac: config.selectedHostMac,
+      error: error,
     );
     if (input == null) return;
     await ref
@@ -49,17 +50,37 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
 
   Future<void> _wake(Ps5ToolsConfig config) async {
     if (_waking) return;
-    if (!config.canWake || !Ps5WakeService.isValidMac(config.selectedHostMac)) {
-      await _editHost(config);
+    if (!config.hasHost) {
+      await _editHost(config, error: '请先填写 PS5 主机 IP');
       return;
     }
     setState(() => _waking = true);
     try {
-      await Ps5WakeService.wake(
+      final outcome = await Ps5WakeService.wake(
         hostIp: config.selectedHostIp,
         macAddress: config.selectedHostMac,
       );
-      if (mounted) context.showSuccessSnackBar('已发送唤醒封包');
+      if (outcome.resolved) {
+        // ARP 解析成功则回写 MAC，后续唤醒无需重复解析。
+        await ref
+            .read(ps5ToolsConfigProvider.notifier)
+            .saveHost(
+              ip: config.selectedHostIp,
+              name: config.selectedHostName,
+              mac: outcome.macAddress,
+            );
+      }
+      if (!mounted) return;
+      context.showSuccessSnackBar(
+        outcome.resolved
+            ? '已发送唤醒封包（自动解析 MAC ${outcome.macAddress}）'
+            : '已发送唤醒封包',
+      );
+    } on Ps5MacUnresolvedException catch (error) {
+      if (!mounted) return;
+      setState(() => _waking = false);
+      await _editHost(config, error: error.message);
+      return;
     } catch (error) {
       if (mounted) context.showErrorSnackBar('唤醒失败：$error');
     } finally {
@@ -93,19 +114,11 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
             _HostCard(config: config, onTap: () => _editHost(config)),
             const SizedBox(height: AppSpacing.md),
             PrimaryButton(
-              label: config.canWake ? '唤醒 PS5' : '配置主机并唤醒',
+              label: config.hasHost ? '唤醒 PS5' : '配置主机并唤醒',
               icon: Icons.power_settings_new_rounded,
               expand: true,
               busy: _waking,
-              onPressed: _waking
-                  ? null
-                  : () {
-                      if (config.canWake) {
-                        _wake(config);
-                      } else {
-                        _editHost(config);
-                      }
-                    },
+              onPressed: _waking ? null : () => _wake(config),
             ),
             const SizedBox(height: AppSpacing.lg),
             const SectionHeading(title: '管理入口'),

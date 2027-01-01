@@ -368,9 +368,11 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
 关键网络与存储契约：
 
 - **主机配置与唤醒**：PS5 主机信息由用户在主机配置弹层手动填写（IP、显示名称、MAC 地址），
-  MAC 校验 `XX:XX:XX:XX:XX:XX` 格式；配置了 MAC 时主按钮显示「唤醒 PS5」，用
+  MAC 校验 `XX:XX:XX:XX:XX:XX` 格式；配置了主机 IP 主按钮即显示「唤醒 PS5」，用
   `Ps5WakeService` 经 `utils/wake_on_lan.dart` 发送 Wake-on-LAN 魔术封包（UDP 9 端口，
-  优先发到与主机同 /24 的本机网卡）。未配置 MAC 时主按钮引导先完善主机配置。
+  优先发到与主机同 /24 的本机网卡）。MAC 留空时先由 `services/ps5_arp_resolver.dart`
+  按 IP 发 UDP 探测触发 ARP，并依次读取 `/proc/net/arp`、`ip neigh show`、`arp -n`
+  解析主机 MAC（成功则回写到主机配置）；三种方式都拿不到时提示手动填写并打开主机配置弹层。
 - **elfldr 直发**：`POST http://<PS5_IP>:9021/`，原始 ELF 字节，仅内存执行、不落盘；不做通用面板文件上传。
 - **面板端口目录**：`services/ps5_port_catalog.dart` 内置 8084/5055/8080/8085/9090/7070/8888/9999
   等常用 Web 工具端口，仅用于探测与在线后显示名称；自定义入口同样参与探测，不命中不展示。

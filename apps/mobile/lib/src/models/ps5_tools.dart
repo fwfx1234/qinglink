@@ -35,14 +35,12 @@ class Ps5ToolsConfig {
   final String selectedHostIp;
   final String selectedHostName;
 
-  /// 主机网卡 MAC（`AA:BB:CC:DD:EE:FF`），用于发送 Wake-on-LAN 唤醒封包。
+  /// 主机网卡 MAC（`AA:BB:CC:DD:EE:FF`），用于发送 Wake-on-LAN 唤醒封包；
+  /// 可留空，唤醒时按主机 IP 做 ARP 解析自动补全。
   final String selectedHostMac;
   final List<Ps5CustomPanel> customPanels;
 
   bool get hasHost => selectedHostIp.isNotEmpty;
-
-  /// 已选主机且填写了 MAC，才能唤醒。
-  bool get canWake => hasHost && selectedHostMac.isNotEmpty;
 
   Map<String, dynamic> toJson() => {
     'elfldrPort': elfldrPort,

@@ -1,6 +1,7 @@
 /// PS5 主机配置弹层：手动填写主机 IP、显示名与唤醒用 MAC。
 ///
-/// 不再扫描本地主机；IP 必填且需为合法 IPv4，MAC 可留空（仅影响唤醒功能）。
+/// 不再扫描本地主机；IP 必填且需为合法 IPv4，MAC 可留空（唤醒时按 IP
+/// 自动做 ARP 解析，解析不到再由弹层提示手动填写）。
 library;
 
 import 'package:flutter/material.dart';
@@ -20,15 +21,18 @@ class Ps5HostInput {
 }
 
 /// 打开主机配置弹层；取消或校验失败返回 `null`。
+///
+/// [error] 为外部带入的提示（如自动解析 MAC 失败），未操作前一直显示。
 Future<Ps5HostInput?> showPs5HostSheet(
   BuildContext context, {
   required String ip,
   required String name,
   required String mac,
+  String? error,
 }) {
   return showAppSheet<Ps5HostInput>(
     context,
-    builder: (_) => _HostSheetBody(ip: ip, name: name, mac: mac),
+    builder: (_) => _HostSheetBody(ip: ip, name: name, mac: mac, error: error),
   );
 }
 
@@ -37,11 +41,13 @@ class _HostSheetBody extends StatefulWidget {
     required this.ip,
     required this.name,
     required this.mac,
+    this.error,
   });
 
   final String ip;
   final String name;
   final String mac;
+  final String? error;
 
   @override
   State<_HostSheetBody> createState() => _HostSheetBodyState();
@@ -56,6 +62,12 @@ class _HostSheetBodyState extends State<_HostSheetBody> {
     text: widget.mac,
   );
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _error = widget.error;
+  }
 
   @override
   void dispose() {
@@ -106,7 +118,7 @@ class _HostSheetBodyState extends State<_HostSheetBody> {
           _field('显示名称', _name, TextInputType.text, hint: 'PS5'),
           const SizedBox(height: AppSpacing.md),
           _field(
-            'MAC 地址（唤醒用）',
+            'MAC 地址（唤醒用，留空自动解析）',
             _mac,
             TextInputType.text,
             hint: 'AA:BB:CC:DD:EE:FF',
