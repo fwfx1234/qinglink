@@ -34,6 +34,7 @@
 │                                                              │
 │  · SQLite 数据所有者（应用目录、令牌、设备）                    │
 │  · 游戏启动模式协调与进程监视；退出后恢复显示模式                │
+│  · Steam 启动确认：launch_scanner_app 后推 launch_state 事件    │
 │  · 局域网协议：TCP 3721（HTTP + WS /api/v2/*）                 │
 │  · 局域网发现：UDP 3723                                       │
 │  · 命名管道服务端 \\.\pipe\QingLinkControlV2（桌面管理通道）     │
@@ -140,6 +141,8 @@ main 线程（也是唯一拥有 Windows 消息队列的线程）
 ├─ 配对提示弹窗：手机发起配对时显示，配对成功 / 超时 / 取消后自动隐藏
 ├─ Windows 消息泵：空闲 50ms 抽一次，有 nsh 窗口打开时 8ms 抽一次；托盘与弹窗事件都依赖它
 ├─ 主循环：处理 TrayAction / PromptEvent / 手柄事件 / 状态同步
+├─ 托盘气泡通知：后台动作（重启服务、切换保持唤醒等）经 mpsc 通道把结论投回主循环，
+│  由主循环在 `TrayController::notify` 上弹 Shell_NotifyIcon(NIF_INFO) 气泡；失败不再只写日志
 ├─ Xbox 键面板：手柄事件到达时弹出 nsh 面板（屏幕右侧抽屉：无边框置顶窗内嵌 AppView，
 │  从右滑入/滑出（动画负责显示，不用 SWP_SHOWWINDOW 抢先露出）+ 浅色简约风格；
 │  宿主窗用 WS_EX_TOOLWINDOW，不进任务栏。四个页签：游戏 / 窗口 / 进程 / 管理；
@@ -167,7 +170,12 @@ qinglink-panel-task（临时，按需）
    结束进程走 qinglink-windows::process::kill，窗口枚举/激活/关闭与睡眠走
    qinglink-windows（platform_windows / power::sleep），服务状态与修复由
    input_install 提供；结果用 HostReply 应答并用 HostChannel.send 推回 TSX。
-   引擎回调线程绝不阻塞。
+   启动游戏是两段式（`nsh_panel/launch.rs`）：handler 立即受理并应答，后台线程最多等
+   15 秒服务应答，成功 / 失败 / 超时后经 `launch_state` 事件回传终态；单飞互斥避免连点
+   重复拉起。Steam 游戏多一段确认：`steam.exe -applaunch` 只把请求交给 Steam 客户端，
+   所以成功先回 `handoff`，再由 `nsh_panel/launch_watch.rs` 以启动前进程基线 + 安装目录
+   / 可执行文件名匹配轮询进程表，最多 90 秒，出现游戏进程回 `launched`，到点未出现回
+   `unconfirmed`。引擎回调线程绝不阻塞。
 
 qinglink-service-ipc 线程（1 个）
 └─ 桌面侧命令经队列串行发出，每次调用独立连接命名管道；服务端每个连接交给
@@ -237,8 +245,10 @@ apps/desktop/src/
 ├── gamepad.rs           手柄输入（XInputGetStateEx 动态加载 + 后台轮询 + GamepadInput 共享句柄）
 ├── nsh_panel.rs         Xbox 键唤起的快捷面板：置顶宿主窗口 + nsh AppView 子窗口 + 主循环 tick 输入轮询
 │   ├── bridge.rs        HostChannel 装配与异步应答（host.call 必须 resolve/reject；含修复服务与音量）
+│   ├── launch.rs        启动游戏两段式 handler：立即受理、15 秒服务超时、launch_state 状态与单飞互斥
+│   ├── launch_watch.rs  Steam 启动确认：进程基线 + 安装目录/可执行文件名匹配，90 秒内轮询游戏进程是否出现
 │   ├── admin_bridge.rs  完整管理窗口的 admin_* host handler（快照 / 应用 / 6 线程并发图标 / 设备 / 日志 / action）
-│   ├── admin_actions.rs 管理窗口 action 表（重命名 / 隐藏 / 常用 / 置顶 / 删除 / 启动 / 刷新图标 / 撤销设备 / 设置开关等）
+│   ├── admin_actions.rs 管理窗口 action 表（重命名 / 隐藏 / 常用 / 置顶 / 删除 / 刷新图标 / 撤销设备 / 设置开关等）
 │   ├── games.rs         游戏列表、图标缓存、最近启动、启动/结束
 │   ├── icon.rs          图标载荷 → data: URL；ICO 容器经解码转 PNG，失败保留 image/x-icon 兜底
 │   ├── keyboard.rs      键盘轮询（方向 / Tab / Enter / Esc / Y）映射为与手柄同一套 host 事件
@@ -427,6 +437,15 @@ apps/desktop/src/
   醒来就广播 `focus_input`（无载荷）。空闲时两侧线程都阻塞，不占 CPU，也没有管道流量。
   回调里**不读 UIA**：代理是单线程串行处理管道请求的，一次卡顿会堵住后续所有鼠标 /
   键盘注入，所以真正的读取放在工作线程上。
+- **Steam 游戏启动确认走 `launch_state` 事件**（`server/launch_feedback.rs`）：
+  `launch_scanner_app` 成功受理 Steam 条目后先广播 `handoff`，再用启动前进程基线 +
+  `steamapps\common\<游戏目录>` 前缀 / 主程序文件名匹配新出现的进程（每秒一次，
+  最多 90 秒）：出现回 `launched`，到点仍未出现回 `unconfirmed` 并带 `message` 说明。
+  无法判断匹配条件的条目直接回 `launched`，不空等确认窗口；同步失败仍由请求的 error
+  响应返回。匹配判据与桌面端 `nsh_panel/launch_watch.rs` 相同，两处分开实现是因为
+  桌面端不依赖 `qinglink-server`；确认线程只读进程表并广播事件，不阻塞 WS 会话线程。
+  手机端由 `LaunchFeedbackController` 订阅该事件，在底部进度条展示提交（20 秒上限）与
+  Steam 确认（90 秒上限，看门狗 100 秒）两阶段；非 Steam 条目仍以请求成功为已启动。
 - **显示枚举与切换统一走 `qinglink_windows::display` 门面**：Session 0 的服务进程没有
   交互桌面，`EnumDisplayDevicesW` 在那里枚举不到任何"连接到桌面"的显示器，
   `ChangeDisplaySettingsExW` 也不会作用到用户桌面。门面按 `running_in_session_zero()`
@@ -594,9 +613,15 @@ QingLink.exe --check-service     # 单独探一次服务命名管道
 | --- | --- |
 | 打开手柄面板 | 唤起 nsh 手柄面板（与 Xbox 键相同） |
 | 打开管理窗口 | 打开完整管理窗口；已打开时置前并聚焦 |
-| 重启服务 | 提权重启 `QingLinkService`，结果通过 install-state 事件回流 |
-| 保持唤醒 | 勾选项，经桌面管理 IPC 的 `set_keep_awake` 切换服务进程的开关；勾选状态按管理快照同步 |
+| 重启服务 | 提权重启 `QingLinkService`，结果通过 install-state 事件回流；同时经托盘气泡提示"正在请求管理员授权 / 服务已重启 / 重启失败原因"，重复点击或状态不可用也有提示 |
+| 保持唤醒 | 勾选项，经桌面管理 IPC 的 `set_keep_awake` 切换服务进程的开关；勾选状态按管理快照同步，成功 / 未生效 / 失败均弹托盘气泡 |
 | 退出 | 退出桌面端，服务继续运行（见 6.4） |
+
+托盘气泡由 `TrayController::notify` 调用 `Shell_NotifyIcon(NIM_MODIFY, NIF_INFO)` 发出，
+只能在 main 线程操作；`重启服务` / `保持唤醒` 的后台线程不直接碰托盘，而是把
+`TrayNotice`（`Info` / `Warning` / `Error`）投进主循环的 mpsc 通道，由主循环每拍排空后
+统一弹出。托盘图标尚未注册成 `visible` 时气泡无法挂载，只记日志；`打开手柄面板` 失败
+同样走这条通知而不是只写日志。
 
 托盘菜单与移动端控制中心的「保持唤醒」是**同一个开关**：由 `QingLinkService` 进程
 用一条常驻线程持有 `SetThreadExecutionState`（系统 + 显示器），状态持久化在服务库
@@ -704,12 +729,17 @@ nsh-panel/
 ├── tsconfig.json     继承 ./.nsh/tsconfig.json
 ├── .gitignore        忽略 .nsh/ 与 target/
 ├── src/
-│   ├── types.ts      DTO（含音频输出 / 显示器与模式）、分组标签、配色常量与导航间隔
-│   ├── ui.tsx        快捷面板无状态 UI 组件（Header / TabBar / Row / ActionRow / SectionTitle / Footer / KeyHints）
-│   ├── quick.tsx     手柄快捷面板渲染层（游戏 / 窗口 / 进程 / 管理四页）
-│   ├── quick_state.ts  快捷面板信号、host 事件与确认动作（含输出通道 / 分辨率分组）
-│   ├── admin.tsx     完整管理窗口骨架：侧边导航、顶栏与概览 / 设置 / 诊断等页
-│   ├── admin_state.ts  管理窗口信号、分页加载、图标拉取、更新轮询与 action 调用
+│   ├── types.ts      DTO（含音频输出 / 显示器与模式）、分组标签、配色、导航节流与启动超时常量
+│   ├── input_pacer.ts  导航输入节流器（领先触发 + 有界尾缘队列，连按不丢）
+│   ├── ui.tsx        快捷面板无状态 UI 组件（Header / TabBar / Row / ActionRow / SectionTitle / Spinner / LoadingBlock / Footer / KeyHints）
+│   ├── quick.tsx     手柄快捷面板外壳（品牌头、页签栏、页签内容与底部提示条）
+│   ├── quick_signals.ts 快捷面板信号、加载态、提示条与 host.call 封装（invoke 超时/忙碌标记）
+│   ├── quick_state.ts  页签切换与 TTL 刷新、导航节流、确认动作、进程页展示模型
+│   ├── quick_launch.ts 快捷面板启动接线（把面板 invoke / 提示条 / 延时关面板注入共享状态机）
+│   ├── launch_flow.ts 启动游戏共享状态机（提交 / Steam 确认两阶段进度、看门狗、launch_state 状态与 handoff 切换）
+│   ├── quick_tabs.tsx  四个页签与分辨率选择视图（进程页用虚拟化 List；首次加载占位）
+│   ├── admin.tsx     完整管理窗口骨架：侧边导航、顶栏（含启动进度徽标）与概览 / 设置 / 诊断等页
+│   ├── admin_state.ts  管理窗口信号、分页加载、图标拉取、更新轮询、action 调用与启动流程接线
 │   ├── admin_ui.tsx  管理窗口基础组件（Badge / Button / Card / StatCard / DataRow / ToggleRow / AppGlyph 等）
 │   ├── admin_apps.tsx  应用页：分类 / 搜索 / 添加路径 / 详情编辑 / 图标候选
 │   ├── admin_update.tsx 程序更新页：检查 / 下载 / 安装的状态呈现与进度
@@ -772,7 +802,30 @@ view.load(bundle.into());
 进程页按「应用 / 后台进程 / Windows 进程」分组，Y 键切换用户 / 全部进程。管理页按
 「电源 / 音量与输出 / 显示 / 服务」分组列出动作：让电脑睡眠、音量减小 / 增大 / 静音、
 **切换输出通道**、**切换分辨率**、修复服务 / 重新授权。底部 `Footer` 是固定高度，避免打开
-瞬间文案位置跳动。
+瞬间文案位置跳动；启动中时升级为进度条（旋转指示 + 已等待秒数 / 超时上限 + 细进度线）。
+
+页签数据采用 stale-while-revalidate：面板打开时后台已推送首屏列表，切页签直接命中缓存，
+超过 2 秒 TTL 才静默刷新（同一时刻只允许一个刷新在途），失败不更新 TTL；首次为空时显示
+旋转占位（正在读取游戏 / 窗口 / 进程列表），而不是误报“暂无 / 没有”。进程页使用虚拟化
+`List`：分组标题与进程条目扁平化为一个模型数组，只渲染视口附近的行，选中项按可见范围用
+`scrollToIndex` 滚动，避免数百个进程行在切页时整表重建造成卡顿。
+
+**启动游戏**为两段式状态机（`launch_flow.ts` 共享实现，快捷面板经 `quick_launch.ts` 接线）：
+前端按下确认后立即在行内显示旋转指示与「启动中… 已等待 N 秒」，底部提示条展示
+「N 秒 / 20 秒」进度；
+`launch` handler 受理即应答，后台线程调用服务最多等 15 秒（只覆盖转交启动：切换显示模式
+与创建进程），成功 / 失败 / 超时经 `launch_state` 事件回传。成功先显示「已启动「名称」，
+即将进入游戏…」约 700ms 再关闭面板；失败或超时保留面板并显示原因，超时后静默刷新游戏
+列表同步运行状态；前端 20 秒看门狗只兜底宿主异常。单飞互斥（前端信号 + Rust
+`ACTIVE_LAUNCH`）保证连按不会重复拉起进程。
+
+Steam 游戏多一段「确认」阶段：`LaunchApp` 对 `steam:` 条目走 `steam.exe -applaunch`，
+返回只代表请求已交给 Steam，游戏进程在冷启动 Steam、云同步、着色器编译与反作弊驱动
+加载后才会出现，通常 10~60 秒。因此成功先推 `handoff`，前端把进度条切到「Steam 正在
+启动「名称」… N 秒 / 90 秒」；Rust 用启动前进程基线与 `steamapps\common\<游戏目录>` /
+可执行文件名匹配，每秒轮询一次进程表，最多 90 秒：出现游戏进程回 `launched`（进入关闭
+流程），到点未出现回 `unconfirmed`（保留面板、按错误语气提示可能需要登录/更新/校验，
+并刷新游戏列表，不当作失败）。前端确认阶段看门狗为 100 秒。
 
 交互同时支持手柄、键盘与鼠标：
 
@@ -780,8 +833,13 @@ view.load(bundle.into());
   方向键移动自绘光标、A 确认、B 返回 / 关窗口、Y 切进程筛选、**X 结束进程**（进程页当前
   选中项，`request_kill` 事件，与确认键解耦防误触）、Xbox 键关闭。所有按钮先经
   `nsh_panel/button_edge.rs` 连续稳定 40ms 采样再取上升沿（滤除肩键微动弹跳与 XInput 单帧
-  丢位造成的切页连击），初值含当前键态；前端另对切页签做 120ms 节流，列表滚动仍为 20ms
-  以免影响摇杆连发。Guide 键锁存到物理松开，`clear_pending()` 排空积压事件，
+  丢位造成的切页连击），初值含当前键态。前端把输入分成两类处理（`input_pacer.ts`）：
+  **导航输入**（LB/RB/左右切页 90ms、方向/摇杆 16ms）用「领先触发 + 有界尾缘队列」节流，
+  首次立即生效，冷却窗口内的输入排队补发而不丢弃（连按两下页签走两格，最多排队 4 项），
+  对标 lodash `throttle { leading: true, trailing: true }` 并把尾缘从合并一次升级为计数队列；
+  debounce 只适合搜索这类“等输入静止”的场景，用在页签/光标的离散增量上会延迟首次按键
+  并吞掉中间操作，因此不采用。**提交动作**（A/Enter 确认、返回等）才在 120ms 冷却窗口内
+  丢弃连击，防止误触重复执行。Guide 键锁存到物理松开，`clear_pending()` 排空积压事件，
   避免“关闭后立刻重新打开”。**摇杆只做列表上下滚动**：在轮询线程按 8000 吸附 / 5000
   释放的滞回把 Y 轴换算成滚动方向（-1/0/+1），两根摇杆取 Y 偏转更大者、每根轴取所有手柄
   中偏转最大者（防止手柄不在首槽位时摇杆失效）；XInput 的 Y 轴向上为正 → 列表上一项。
@@ -837,7 +895,10 @@ view.load(bundle.into());
 `admin_snapshot` / `admin_apps` / `admin_app_icons` / `admin_icon_candidates` /
 `admin_devices` / `admin_logs` / `admin_action` / `update_status` / `update_check` /
 `update_download` / `update_install`。`admin_action` 把具体动作转交
-`nsh_panel/admin_actions.rs` 的 `run_action`；`admin_app_icons` 按
+`nsh_panel/admin_actions.rs` 的 `run_action`；应用页的「启动条目」不走 `admin_action`，
+而是与快捷面板共用 `launch_flow.ts` 的启动状态机（`host.call("launch")` + `launch_state`
+事件），顶部状态徽标显示「正在启动 / Steam 正在启动 … N 秒 / 上限」进度与成功、超时、
+未确认结果，启动成功后不自动关窗。`admin_app_icons` 按
 `{id, has_icon, icon_updated_at}` 取最多 100 条有图标的条目，用 6 个线程并发调用
 `games::fetch_icon` 返回 `icons` 映射（原串行实现单条最多 2 秒，叠起来超过前端 15 秒
 超时，整页被判失败）；`admin_apps` 与 `admin_logs` 均参数化支持分页与过滤。所有

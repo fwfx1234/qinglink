@@ -144,6 +144,9 @@ let result = manager.confirm_for_device(request.request_id, device_id, pin)?;
 - 请求分发到服务层
 - 连接注册表
 - 游戏启动显示模式协调：持久化主显示器快照，跟踪新进程与子进程并在退出后恢复
+- Steam 启动确认：`server/launch_feedback.rs` 在 `launch_scanner_app` 交给 Steam 后广播
+  `launch_state`（`handoff` / `launched` / `unconfirmed`）；后台线程只读进程表与广播事件，
+  同步失败仍走请求 error 响应，事件格式见 `protocol/v2.md`
 - 保持唤醒：专用常驻线程串行持有 `SetThreadExecutionState` 请求，状态只在服务进程本次运行内有效
 
 **规则：**
@@ -447,10 +450,20 @@ Win32 实现）。管理窗口是普通可最小化窗口，承接应用目录�
 设备、日志、设置与诊断，用鼠标键盘操作；建窗后把焦点交给子 `AppView` 窗口，`WM_SIZE`
 同步子窗口尺寸，已打开时只置前聚焦。窗口与 `AppView` 都留在主线程，不得在非 UI 线程建窗。
 
+托盘气泡只能在主线程弹：后台动作（重启服务 / 保持唤醒 / 面板唤起失败）把结论经 mpsc
+通道交回主循环（`TrayController::notify` → `Shell_NotifyIcon(NIF_INFO)`），不在工作线程
+直接操作托盘，也不再只写日志而没有用户可见反馈。
+
 `HostChannel` 回调运行在 nsh 引擎线程，必须立即返回：服务调用（列游戏/启动）、进程结束、
 窗口枚举/激活/关闭、音量、服务状态与修复、`admin_*` 管理数据都放到后台线程，结果经
 `HostReply` 应答并经 `channel.send` 推回 TSX。面板打开时后台主动拉一次列表，建窗路径不做
-阻塞 IO；图标按 id 或 exe 路径缓存。切换窗口/启动游戏成功后关面板，避免置顶窗挡住目标。
+阻塞 IO；图标按 id 或 exe 路径缓存。切换窗口成功后关面板，避免置顶窗挡住目标；启动游戏
+改为两段式（`nsh_panel/launch.rs`：立即受理、服务调用 15 秒超时、`launch_state` 状态事件，
+前端 20 秒看门狗兜底），前端行内显示启动进度，成功提示后约 700ms 再关面板；Steam 条目
+在 `handoff` 后由 `nsh_panel/launch_watch.rs` 轮询进程表确认游戏进程出现（上限 90 秒，
+到点回 `unconfirmed`，前端看门狗 100 秒），因为 `steam.exe -applaunch` 只代表交给客户端。面板导航输入
+（页签/光标）用 `input_pacer.ts` 的领先触发 + 尾缘有界队列节流，不丢弃连按；只有提交类
+动作（确认/返回）用冷却窗口丢弃连击。
 完整的进程/线程划分与职责边界见 [`docs/architecture.md`](../../docs/architecture.md) 第 4 节。
 
 ---

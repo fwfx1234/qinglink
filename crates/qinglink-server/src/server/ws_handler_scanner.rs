@@ -89,7 +89,10 @@ fn rename_scanner_app(
 fn launch_scanner_app(state: &AppState, id: &str) -> WsServerMessage {
     if id == "steam:bigpicture" {
         return match crate::platform::launch_app("steam://open/bigpicture", &[]) {
-            Ok(()) => WsServerMessage::Response(WsServerResponse::success()),
+            Ok(()) => {
+                crate::server::launch_feedback::report_steam_launch(state, id.to_string(), None);
+                WsServerMessage::Response(WsServerResponse::success())
+            }
             Err(error) => WsServerMessage::Response(WsServerResponse::error(
                 "LAUNCH_FAILED",
                 &error.to_string(),
@@ -105,12 +108,18 @@ fn launch_scanner_app(state: &AppState, id: &str) -> WsServerMessage {
             .get_or_scan()
             .into_iter()
             .find(|app| app.id == id);
+        let probe = app
+            .as_ref()
+            .and_then(crate::server::launch_feedback::prepare_steam_launch);
         let result = match app.as_ref() {
             Some(app) if app.launch_mode.is_some() => state.launch_display.launch(state, app),
             _ => crate::platform::launch_steam_game(app_id),
         };
         return match result {
-            Ok(()) => WsServerMessage::Response(WsServerResponse::success()),
+            Ok(()) => {
+                crate::server::launch_feedback::report_steam_launch(state, id.to_string(), probe);
+                WsServerMessage::Response(WsServerResponse::success())
+            }
             Err(error) => WsServerMessage::Response(WsServerResponse::error(
                 "LAUNCH_FAILED",
                 &error.to_string(),

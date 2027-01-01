@@ -10,7 +10,7 @@ use qinglink_windows::platform_windows::{
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{admin_bridge, games, request_close, spawn_task, system};
+use super::{admin_bridge, games, launch, request_close, spawn_task, system};
 use crate::input_install::{self, InputOperation, SharedInputInstallState};
 use crate::service::ServiceClient;
 
@@ -21,6 +21,8 @@ pub(crate) fn attach_handlers(
     channel: &HostChannel,
     close: Arc<dyn Fn() + Send + Sync>,
 ) {
+    launch::attach(channel, client.clone());
+
     let list_client = client.clone();
     let list_channel = channel.clone();
     channel.handle("list_games", move |call| {
@@ -130,6 +132,7 @@ pub(crate) fn attach_handlers(
         });
     });
 
+    let close_window_channel = channel.clone();
     channel.handle("close_window", move |call| {
         let hwnd = call
             .data()
@@ -137,9 +140,18 @@ pub(crate) fn attach_handlers(
             .and_then(JsonValue::as_u64)
             .unwrap_or(0) as usize;
         let reply = call.into_reply();
+        let channel = close_window_channel.clone();
         spawn_task(move || match system::close_window_by_hwnd(hwnd) {
-            Ok(()) => resolve(reply, JsonValue::Null),
-            Err(error) => reject(reply, error),
+            Ok(()) => {
+                // 关闭窗口最长等 1.5 秒（超时回退结束进程），成功必须回一条提示，
+                // 否则面板只刷新列表，用户不知道动作是否生效。
+                let _ = channel.send("message", JsonValue::from("已关闭窗口"));
+                resolve(reply, JsonValue::Null);
+            }
+            Err(error) => {
+                let _ = channel.send("message", JsonValue::from(error.clone()));
+                reject(reply, error);
+            }
         });
     });
 
@@ -162,41 +174,6 @@ pub(crate) fn attach_handlers(
                 let message = format!("切换失败：{error}");
                 let _ = channel.send("message", JsonValue::from(message.clone()));
                 reject(reply, message);
-            }
-        });
-    });
-
-    let launch_client = client.clone();
-    let launch_channel = channel.clone();
-    channel.handle("launch", move |call| {
-        let id = call
-            .data()
-            .get("id")
-            .and_then(JsonValue::as_str)
-            .unwrap_or("")
-            .to_string();
-        let reply = call.into_reply();
-        let client = launch_client.clone();
-        let channel = launch_channel.clone();
-        spawn_task(move || {
-            let result = client
-                .call_blocking(
-                    qinglink_protocol::service_ipc::DesktopCommand::LaunchApp { id: id.clone() },
-                    Duration::from_secs(5),
-                )
-                .map(|_| ());
-            match result {
-                Ok(()) => {
-                    games::record_launch(&id);
-                    let _ = channel.send("message", JsonValue::from("已请求启动"));
-                    request_close();
-                    resolve(reply, JsonValue::Null);
-                }
-                Err(error) => {
-                    let message = format!("启动失败：{error}");
-                    let _ = channel.send("message", JsonValue::from(message.clone()));
-                    reject(reply, message);
-                }
             }
         });
     });
@@ -232,11 +209,21 @@ pub(crate) fn attach_handlers(
         });
     });
 
+    let sleep_channel = channel.clone();
     channel.handle("sleep", move |call| {
-        call.resolve(JsonValue::Null);
-        spawn_task(|| match qinglink_windows::power::sleep(false) {
-            Ok(()) => tracing::info!("已从手柄面板让系统睡眠"),
-            Err(error) => tracing::error!(%error, "面板睡眠调用失败"),
+        let reply = call.into_reply();
+        let channel = sleep_channel.clone();
+        spawn_task(move || match qinglink_windows::power::sleep(false) {
+            Ok(()) => {
+                tracing::info!("已从手柄面板让系统睡眠");
+                resolve(reply, JsonValue::Null);
+            }
+            Err(error) => {
+                tracing::error!(%error, "面板睡眠调用失败");
+                let message = format!("睡眠失败：{error}");
+                let _ = channel.send("message", JsonValue::from(message.clone()));
+                reject(reply, message);
+            }
         });
     });
 

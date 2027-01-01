@@ -2,6 +2,7 @@
 import { Scroll, Text, View } from "nsh";
 import {
   action,
+  adminLaunchLabel,
   busy,
   error,
   initAdmin,
@@ -92,6 +93,7 @@ function nav() {
 
 function header() {
   const status = message();
+  const launch = adminLaunchLabel();
   return (
     <View
       style={{
@@ -105,7 +107,11 @@ function header() {
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         {busy() ? <Badge label="处理中…" tone="gold" /> : null}
-        {status ? <Badge label={status} tone={status.startsWith("失败") ? "danger" : "accent"} /> : null}
+        {launch
+          ? <Badge label={launch} tone="gold" />
+          : status
+            ? <Badge label={status} tone={status.startsWith("失败") ? "danger" : "accent"} />
+            : null}
       </View>
     </View>
   );

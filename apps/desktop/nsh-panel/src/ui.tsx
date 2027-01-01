@@ -1,7 +1,16 @@
 import { Image, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
-import { C, TABS, TAB_LABEL, type Tab } from "./types";
-import type { InputMode } from "./quick_state";
+import {
+  C,
+  LAUNCH_TIMEOUT_MS,
+  STEAM_CONFIRM_TIMEOUT_MS,
+  TABS,
+  TAB_LABEL,
+  type LaunchPhase,
+  type MessageTone,
+  type Tab,
+} from "./types";
+import type { InputMode } from "./quick_signals";
 
 /** 顶部品牌头：连接状态 + 可点击的关闭按钮（鼠标与键盘都能关闭面板）。 */
 export function Header(props: { onClose?: () => void }) {
@@ -136,6 +145,39 @@ function StatusDot(props: { running: boolean }) {
   );
 }
 
+/** 环形加载指示：原生 spin 动画，只占很小区域；颜色随场景传入。 */
+export function Spinner(props: { size?: number; color?: string }) {
+  return (
+    <View
+      style={{
+        width: props.size ?? 14,
+        height: props.size ?? 14,
+        borderRadius: (props.size ?? 14) / 2,
+        borderWidth: 2,
+        borderColor: C.border,
+        borderTopColor: props.color ?? C.accent,
+        animationName: "spin",
+        animationDuration: "0.8s",
+        animationTimingFunction: "linear",
+        animationIterationCount: "infinite",
+        animationFrameRate: 30,
+      }}
+    />
+  );
+}
+
+/** 空列表首次加载时的占位：别让“正在读取”看起来像“没有数据”。 */
+export function LoadingBlock(props: { label: string }) {
+  return (
+    <View style={{ paddingVertical: 48, alignItems: "center", justifyContent: "center" }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Spinner size={16} color={C.muted} />
+        <Text style={{ color: C.muted, fontSize: 13 }}>{props.label}</Text>
+      </View>
+    </View>
+  );
+}
+
 /** 可选中的列表行；ref 供选中项自动滚入可视区。 */
 export function Row(props: {
   ref?: (node: ViewRef | null) => void;
@@ -144,6 +186,8 @@ export function Row(props: {
   subtitle?: string;
   selected: boolean;
   running?: boolean;
+  /** 行级忙碌：显示加载指示代替状态圆点（如启动中）。 */
+  busy?: boolean;
   onPress: () => void;
 }) {
   return (
@@ -167,7 +211,9 @@ export function Row(props: {
           <Text style={{ color: C.faint, fontSize: 11, marginTop: 3 }}>{props.subtitle}</Text>
         ) : null}
       </View>
-      {props.running !== undefined ? <StatusDot running={props.running} /> : null}
+      {props.busy
+        ? <View style={{ marginLeft: 10 }}><Spinner size={16} /></View>
+        : props.running !== undefined ? <StatusDot running={props.running} /> : null}
     </View>
   );
 }
@@ -232,20 +278,81 @@ function keyHints(mode: InputMode): string {
   return "摇杆 滚动(推住加速) · 方向键 选择/切页 · A 确认 · X 结束进程 · B 返回 · LB/RB 切页 · Y 筛选";
 }
 
-/** 底部固定高度区域：提示条与按键图例共用同一块高度，避免打开时上下跳动。 */
-export function Footer(props: { message: string; busy: boolean; inputMode: InputMode }) {
-  const text = props.message || (props.busy ? "处理中…" : "");
+/** 底部提示区的启动态载荷：由 QuickPanel 传入当前启动任务与进度节拍。 */
+export interface FooterProps {
+  message: string;
+  tone?: MessageTone;
+  busy: boolean;
+  inputMode: InputMode;
+  launch?: { name: string; startedAt: number; phase: LaunchPhase } | null;
+  tick?: number;
+}
+
+/**
+ * 底部固定高度区域：提示条与按键图例共用同一块高度，避免打开时上下跳动。
+ * 启动中时提示条升级为进度条：行内旋转指示 + 已等待秒数/该阶段上限 + 细进度线；
+ * Steam 游戏进入确认阶段后文案与上限切到「Steam 正在启动」与 90 秒窗口。
+ * 所有派生文本都在响应式表达式里读取 props，避免顶层求值导致提示不刷新。
+ */
+export function Footer(props: FooterProps) {
+  const elapsedMs = () => {
+    const active = props.launch;
+    if (!active) return 0;
+    return Math.max(0, (props.tick ?? active.startedAt) - active.startedAt);
+  };
+  const limitMs = () => {
+    const active = props.launch;
+    return active && active.phase === "steam" ? STEAM_CONFIRM_TIMEOUT_MS : LAUNCH_TIMEOUT_MS;
+  };
+  const text = () => {
+    const active = props.launch;
+    if (active) {
+      const seconds = Math.floor(elapsedMs() / 1000);
+      const limit = Math.round(limitMs() / 1000);
+      const prefix = active.phase === "steam" ? "Steam 正在启动" : "正在启动";
+      return `${prefix}「${active.name}」… ${seconds} 秒 / ${limit} 秒`;
+    }
+    return props.message || (props.busy ? "处理中…" : "");
+  };
+  const tone = (): MessageTone => (props.launch ? "info" : (props.tone ?? "info"));
+  const stripBackground = () => {
+    if (props.launch || props.busy) return C.goldSoft;
+    const current = tone();
+    if (current === "error") return C.dangerSoft;
+    if (current === "success") return C.runningSoft;
+    return text() ? C.goldSoft : "transparent";
+  };
+  const textColor = () => {
+    const current = tone();
+    if (current === "error") return C.danger;
+    if (current === "success") return C.running;
+    return C.gold;
+  };
+  const progressWidth = () => {
+    const percent = Math.min(100, Math.max(0, (elapsedMs() / limitMs()) * 100));
+    return `${percent.toFixed(1)}%` as `${number}%`;
+  };
   return (
     <View style={{ height: 76, justifyContent: "flex-end" }}>
       <View
         style={{
-          height: 28, borderRadius: 8, paddingHorizontal: 12, justifyContent: "center",
-          backgroundColor: text ? C.goldSoft : "transparent",
+          height: 30, borderRadius: 8, paddingHorizontal: 12, justifyContent: "center",
+          backgroundColor: stripBackground(),
         }}
       >
-        {text ? <Text style={{ color: C.gold, fontSize: 12 }}>{text}</Text> : null}
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          {props.launch || props.busy
+            ? <View style={{ marginRight: 8 }}><Spinner size={12} color={textColor()} /></View>
+            : null}
+          <Text style={{ color: textColor(), fontSize: 12 }}>{text()}</Text>
+        </View>
+        {props.launch ? (
+          <View style={{ height: 2, borderRadius: 1, backgroundColor: C.border, marginTop: 4 }}>
+            <View style={{ height: 2, borderRadius: 1, backgroundColor: C.accent, width: progressWidth() }} />
+          </View>
+        ) : null}
       </View>
-      <View style={{ height: 1, backgroundColor: C.border, marginTop: 10, marginBottom: 12 }} />
+      <View style={{ height: 1, backgroundColor: C.border, marginTop: 8, marginBottom: 10 }} />
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <Text style={{ color: C.faint, fontSize: 11 }}>{keyHints(props.inputMode)}</Text>
         <Text style={{ color: C.accentDim, fontSize: 11, fontWeight: "bold" }}>

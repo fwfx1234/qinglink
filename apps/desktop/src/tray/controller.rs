@@ -19,11 +19,11 @@ use crate::tray::menu::KEEP_AWAKE_ID;
 use crate::tray::report::default_tooltip;
 use crate::tray::shell::{
     BLOCKED_RETRY_WINDOW, MAX_REGISTRATION_RETRIES, add_icon, arm_registration_timer,
-    finish_accepted, finish_refused, modify_tooltip, notify_data, refused_detail, refused_reason,
-    remove_icon, set_icon_version, stop_registration_timer, verify_registration,
+    finish_accepted, finish_refused, modify_tooltip, notify_balloon, notify_data, refused_detail,
+    refused_reason, remove_icon, set_icon_version, stop_registration_timer, verify_registration,
 };
 use crate::tray::window::{TrayEvent, clear_window_state, create_tray_window, set_window_state};
-use crate::tray::{RegistrationReport, TrayMenu, TrayStatus, build_tooltip};
+use crate::tray::{RegistrationReport, TrayMenu, TrayNoticeLevel, TrayStatus, build_tooltip};
 
 /// Result of a registration attempt made after startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +235,25 @@ impl TrayController {
     /// Reflect keep-awake state in the menu.
     pub fn set_keep_awake(&self, enabled: bool) {
         self.menu.set_checked(KEEP_AWAKE_ID, enabled);
+    }
+
+    /// 在托盘图标上弹出一条系统气泡通知。
+    ///
+    /// 只能在 main 线程调用（托盘窗口与图标都属于它）。托盘图标尚未注册成功时
+    /// 没有可挂载的气泡，只能记日志；`true` 表示 shell 接受了这条通知。
+    pub fn notify(&self, level: TrayNoticeLevel, title: &str, body: &str) -> bool {
+        if !self.registration.visible {
+            tracing::warn!(title, body, "托盘图标尚未注册，无法显示气泡通知");
+            return false;
+        }
+        let Some(icon) = self.icon else {
+            return false;
+        };
+        let accepted = notify_balloon(self.hwnd, icon, level, title, body);
+        if !accepted {
+            tracing::warn!(title, body, "Shell_NotifyIcon(NIM_MODIFY) 未接受气泡通知");
+        }
+        accepted
     }
 
     /// Update the tooltip from the current service status.

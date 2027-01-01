@@ -1,10 +1,213 @@
 import * as rt from "nsh:rt";
-import { append, bindProp, clone, component, element, insert, prop, ref, setup, template, text } from "nsh:rt";
-import { effect, host, mount, signal } from "nsh";
+import { append, bindProp, clone, component, element, insert, list, prop, ref, setup, template, text } from "nsh:rt";
+import { computed, effect, host, mount, signal } from "nsh";
 
 //#region \0nsh-app
 (0, rt.target)?.("0.10.0");
 setup(null, null, null, null, "{\"id\":\"com.qinglink.panel\",\"name\":\"QingLink Panel\",\"version\":\"1.0.0\",\"build\":1,\"development\":true}");
+
+//#endregion
+//#region src/types.ts
+const GROUP_LABEL = {
+	app: "应用",
+	background: "后台进程",
+	system: "Windows 进程"
+};
+const TABS = [
+	"games",
+	"windows",
+	"processes",
+	"power"
+];
+const TAB_LABEL = {
+	games: "游戏",
+	windows: "窗口",
+	processes: "进程",
+	power: "管理"
+};
+/** 简约现代配色：浅色底 + 单一蓝色强调。 */
+const C = {
+	bg: "#f4f6fb",
+	surface: "#ffffff",
+	surfaceAlt: "#eef1f7",
+	card: "#ffffff",
+	cardActive: "#e8f1ff",
+	border: "#e2e7f0",
+	borderActive: "#2f6bff",
+	accent: "#2f6bff",
+	accentSoft: "#dce8ff",
+	accentDim: "#5b86d6",
+	text: "#16203a",
+	textSoft: "#3d4964",
+	muted: "#6b7690",
+	faint: "#9aa4ba",
+	danger: "#e5484d",
+	dangerSoft: "#fde9ea",
+	gold: "#b8791c",
+	goldSoft: "#fbf0da",
+	running: "#1aa36b",
+	runningSoft: "#e3f6ee"
+};
+/**
+* 启动游戏的两段超时：
+* - `LAUNCH_TIMEOUT_MS` 是「提交启动」的兜底（Rust 服务调用 15 秒先给明确原因）；
+* - `STEAM_CONFIRM_TIMEOUT_MS` 是「Steam 已受理、等游戏进程出现」的确认窗口（冷启动
+*   Steam、云同步、着色器编译、反作弊驱动常见 10~60 秒）。
+* 两个看门狗都比 Rust 对应阶段多留 10 秒余量，只兜底宿主异常 / 事件丢失。
+*/
+const LAUNCH_TIMEOUT_MS = 2e4;
+const STEAM_CONFIRM_TIMEOUT_MS = 9e4;
+const STEAM_CONFIRM_WATCHDOG_MS = 1e5;
+/** host.call("launch") 只负责“受理”应答，正常应毫秒级返回。 */
+const LAUNCH_ACK_TIMEOUT_MS = 3e3;
+/** 页签列表数据缓存 TTL：切换页签先命中缓存立即渲染，过期才静默后台刷新。 */
+const LIST_TTL_MS = 2e3;
+/** 管理窗口的通用配色补充。 */
+const ADMIN_C = {
+	...C,
+	green: "#1aa36b",
+	greenSoft: "#e3f6ee",
+	purple: "#7a5af8",
+	purpleSoft: "#efeaff"
+};
+
+//#endregion
+//#region src/launch_flow.ts
+/**
+* 启动游戏状态机的共享实现（快捷面板与管理窗口共用同一套反馈规则）。
+*
+* 两段式（Steam 游戏多一段确认）：
+* 1. 提交：`call("launch")` 立即受理；Rust 对服务 `LaunchApp` 最多等 15 秒（只覆盖
+*    「转交启动」，正常毫秒级），超时回 `timeout` 并刷新运行状态；
+* 2. Steam 确认：`handoff` 表示请求已交给 Steam，游戏进程可能还在冷启动 Steam、云同步、
+*    着色器编译或反作弊加载；Rust 轮询进程表最多 90 秒，检测到游戏进程回 `launched`，
+*    到点仍未出现回 `unconfirmed`（不是失败，游戏可能稍后才起来）。
+* 看门狗比 Rust 对应阶段各多留余量，只兜底宿主线程异常 / 事件丢失；正常路径总是由 Rust
+* 先给出明确原因。同一时刻只允许一个启动任务（前端信号 + Rust 单飞双重保护）。
+*
+* 调用方只提供三件事：host.call 转发、提示展示、成功后的收尾（快捷面板延时关面板）。
+*/
+function createLaunchFlow(options) {
+	/** 当前启动任务；非空即显示进度。 */
+	const launching = signal(null);
+	/** 成功后的短暂停留态：行内显示“已启动”，关闭窗口前保持与成功提示一致。 */
+	const launchedId = signal(null);
+	/** 进度刷新节拍（毫秒时间戳），只在启动期间每 250ms 推进一次。 */
+	const tick = signal(0);
+	let ticker = null;
+	let watchdog = null;
+	let closeTimer = null;
+	function stopTicker() {
+		if (ticker !== null) clearTimeout(ticker);
+		ticker = null;
+	}
+	function stopWatchdog() {
+		if (watchdog !== null) clearTimeout(watchdog);
+		watchdog = null;
+	}
+	function startTicker() {
+		stopTicker();
+		tick.set(Date.now());
+		const step = () => {
+			if (launching() === null) {
+				ticker = null;
+				return;
+			}
+			tick.set(Date.now());
+			ticker = setTimeout(step, 250);
+		};
+		ticker = setTimeout(step, 250);
+	}
+	/** 收尾当前启动态；不改提示，由调用方决定显示什么结果。 */
+	function finish() {
+		stopTicker();
+		stopWatchdog();
+		launching.set(null);
+	}
+	/** 看门狗：到点仍无状态事件才触发，提示宿主未回报并刷新游戏列表。 */
+	function armWatchdog(id, delayMs, text) {
+		stopWatchdog();
+		watchdog = setTimeout(() => {
+			watchdog = null;
+			const current = launching();
+			if (!current || current.id !== id) return;
+			finish();
+			options.notify(text, "error");
+			options.refresh?.();
+		}, delayMs);
+	}
+	function start(game) {
+		const active = launching();
+		if (active) {
+			options.notify(active.id === game.id ? `正在启动「${active.name}」，请稍候…` : `请等待「${active.name}」启动完成`, "info");
+			return;
+		}
+		if (closeTimer !== null) {
+			clearTimeout(closeTimer);
+			closeTimer = null;
+		}
+		launchedId.set(null);
+		launching.set({
+			id: game.id,
+			name: game.name,
+			startedAt: Date.now(),
+			phase: "dispatch"
+		});
+		startTicker();
+		options.notify("", "info");
+		armWatchdog(game.id, LAUNCH_TIMEOUT_MS, `启动超时（${LAUNCH_TIMEOUT_MS / 1e3} 秒未响应），游戏可能仍在后台启动`);
+		options.call("launch", {
+			id: game.id,
+			exe_path: game.exe_path ?? ""
+		}, LAUNCH_ACK_TIMEOUT_MS, "启动请求").then((result) => {
+			if (result !== void 0) return;
+			if (launching()?.id === game.id) finish();
+		});
+	}
+	/** Rust 推送的启动状态：只处理当前任务的迟到事件，避免旧事件误清新任务。 */
+	function handleState(data) {
+		if (!data || typeof data !== "object") return;
+		const event = data;
+		const id = typeof event.id === "string" ? event.id : "";
+		const active = launching();
+		if (!active || active.id !== id) return;
+		const name = active.name;
+		const detail = typeof event.message === "string" && event.message.length > 0 ? event.message : "";
+		if (event.state === "handoff") {
+			launching.set({
+				...active,
+				phase: "steam"
+			});
+			armWatchdog(id, STEAM_CONFIRM_WATCHDOG_MS, `启动确认超时（${STEAM_CONFIRM_WATCHDOG_MS / 1e3} 秒未响应），请在 Steam 中确认游戏状态`);
+			return;
+		}
+		finish();
+		if (event.state === "launched") {
+			launchedId.set(id);
+			options.notify(options.launchedMessage?.(name) ?? `已启动「${name}」`, "success");
+			if (options.closePanel) closeTimer = setTimeout(() => {
+				closeTimer = null;
+				launchedId.set(null);
+				options.closePanel?.();
+			}, 700);
+			return;
+		}
+		if (event.state === "timeout" || event.state === "unconfirmed") {
+			const fallback = event.state === "unconfirmed" ? `已交给 Steam 启动，${STEAM_CONFIRM_TIMEOUT_MS / 1e3} 秒内未检测到游戏进程` : `启动超时（${LAUNCH_TIMEOUT_MS / 1e3} 秒未响应），游戏可能仍在后台启动`;
+			options.notify(detail || fallback, "error");
+			options.refresh?.();
+			return;
+		}
+		options.notify(detail || `启动「${name}」失败`, "error");
+	}
+	return {
+		launching,
+		launchedId,
+		tick,
+		start,
+		handleState
+	};
+}
 
 //#endregion
 //#region src/admin_state.ts
@@ -124,6 +327,7 @@ function withTimeout$1(promise, ms, label) {
 function initAdmin() {
 	if (initialized$1) return;
 	initialized$1 = true;
+	host.on("launch_state", handleAdminLaunchState);
 	setTimeout(() => {
 		reload();
 	}, 0);
@@ -331,6 +535,32 @@ async function loadIconCandidates() {
 	iconCandidates.update(() => Array.isArray(candidates) ? candidates : []);
 	if (!Array.isArray(candidates) || candidates.length === 0) message$1.update(() => "没有找到可选的图标候选");
 }
+/**
+* 管理窗口的启动流程：与快捷面板共用 `launch_flow`，提示落到顶部状态徽标，
+* 启动成功后不自动关窗（管理窗口是常驻工作窗口）。
+*/
+const adminLaunch = createLaunchFlow({
+	call: (name, data, timeoutMs) => invoke$1(name, data, timeoutMs),
+	notify: (text, tone) => {
+		if (!text) {
+			message$1.update(() => "");
+			return;
+		}
+		message$1.update(() => tone === "error" && !text.startsWith("失败") ? `失败：${text}` : text);
+	}
+});
+const adminLaunching = adminLaunch.launching;
+const adminLaunchTick = adminLaunch.tick;
+const startAdminLaunch = adminLaunch.start;
+const handleAdminLaunchState = adminLaunch.handleState;
+/** 顶部徽标显示的启动进度（与快捷面板底部进度条同一口径）。 */
+function adminLaunchLabel() {
+	const active = adminLaunching();
+	if (!active) return "";
+	const limitMs = active.phase === "steam" ? STEAM_CONFIRM_TIMEOUT_MS : LAUNCH_TIMEOUT_MS;
+	const seconds = Math.max(0, Math.floor((adminLaunchTick() - active.startedAt) / 1e3));
+	return `${active.phase === "steam" ? "Steam 正在启动" : "正在启动"}「${active.name}」… ${seconds} 秒 / ${Math.round(limitMs / 1e3)} 秒`;
+}
 function stringify(value) {
 	if (value === null || value === void 0) return "—";
 	if (typeof value === "string") return value || "—";
@@ -349,56 +579,6 @@ function linkLabel(service) {
 		default: return stringify(service.state);
 	}
 }
-
-//#endregion
-//#region src/types.ts
-const GROUP_LABEL = {
-	app: "应用",
-	background: "后台进程",
-	system: "Windows 进程"
-};
-const TABS = [
-	"games",
-	"windows",
-	"processes",
-	"power"
-];
-const TAB_LABEL = {
-	games: "游戏",
-	windows: "窗口",
-	processes: "进程",
-	power: "管理"
-};
-/** 简约现代配色：浅色底 + 单一蓝色强调。 */
-const C = {
-	bg: "#f4f6fb",
-	surface: "#ffffff",
-	surfaceAlt: "#eef1f7",
-	card: "#ffffff",
-	cardActive: "#e8f1ff",
-	border: "#e2e7f0",
-	borderActive: "#2f6bff",
-	accent: "#2f6bff",
-	accentSoft: "#dce8ff",
-	accentDim: "#5b86d6",
-	text: "#16203a",
-	textSoft: "#3d4964",
-	muted: "#6b7690",
-	faint: "#9aa4ba",
-	danger: "#e5484d",
-	dangerSoft: "#fde9ea",
-	gold: "#b8791c",
-	goldSoft: "#fbf0da",
-	running: "#1aa36b"
-};
-/** 管理窗口的通用配色补充。 */
-const ADMIN_C = {
-	...C,
-	green: "#1aa36b",
-	greenSoft: "#e3f6ee",
-	purple: "#7a5af8",
-	purpleSoft: "#efeaff"
-};
 
 //#endregion
 //#region src/admin_ui.tsx
@@ -1227,7 +1407,11 @@ function appDetail(props) {
 						return [component(Button, {
 							label: "启动条目",
 							onPress: () => {
-								action("launch", { id });
+								startAdminLaunch({
+									id,
+									name: item.name || id,
+									exe_path: item.exe_path ?? ""
+								});
 							}
 						}), component(Button, {
 							label: "删除条目",
@@ -2415,6 +2599,7 @@ function nav() {
 }
 function header() {
 	const status = message$1();
+	const launch = adminLaunchLabel();
 	return (() => {
 		const __nsh_hv19 = element("view");
 		prop(__nsh_hv19, "style", {
@@ -2450,7 +2635,10 @@ function header() {
 		insert(__nsh_hv23, [() => busy$1() ? component(Badge, {
 			label: "处理中…",
 			tone: "gold"
-		}) : null, () => status ? component(Badge, {
+		}) : null, () => launch ? component(Badge, {
+			label: launch,
+			tone: "gold"
+		}) : status ? component(Badge, {
 			label: status,
 			get tone() {
 				return status.startsWith("失败") ? "danger" : "accent";
@@ -3353,13 +3541,65 @@ function StatusDot(props) {
 		return __nsh_hv26;
 	})();
 }
+/** 环形加载指示：原生 spin 动画，只占很小区域；颜色随场景传入。 */
+function Spinner(props) {
+	return (() => {
+		const __nsh_hv27 = element("view");
+		bindProp(__nsh_hv27, "style", () => ({
+			width: props.size ?? 14,
+			height: props.size ?? 14,
+			borderRadius: (props.size ?? 14) / 2,
+			borderWidth: 2,
+			borderColor: C.border,
+			borderTopColor: props.color ?? C.accent,
+			animationName: "spin",
+			animationDuration: "0.8s",
+			animationTimingFunction: "linear",
+			animationIterationCount: "infinite",
+			animationFrameRate: 30
+		}));
+		return __nsh_hv27;
+	})();
+}
+/** 空列表首次加载时的占位：别让“正在读取”看起来像“没有数据”。 */
+function LoadingBlock(props) {
+	return (() => {
+		const __nsh_hv28 = element("view");
+		prop(__nsh_hv28, "style", {
+			paddingVertical: 48,
+			alignItems: "center",
+			justifyContent: "center"
+		});
+		const __nsh_hv29 = element("view");
+		prop(__nsh_hv29, "style", {
+			flexDirection: "row",
+			alignItems: "center",
+			gap: 6
+		});
+		const __nsh_hv30 = element("text");
+		bindProp(__nsh_hv30, "style", () => ({
+			color: C.muted,
+			fontSize: 13
+		}));
+		insert(__nsh_hv30, () => props.label);
+		append(__nsh_hv29, __nsh_hv30);
+		insert(__nsh_hv29, component(Spinner, {
+			size: 16,
+			get color() {
+				return C.muted;
+			}
+		}), __nsh_hv30);
+		append(__nsh_hv28, __nsh_hv29);
+		return __nsh_hv28;
+	})();
+}
 /** 可选中的列表行；ref 供选中项自动滚入可视区。 */
 function Row(props) {
 	return (() => {
-		const __nsh_hv27 = element("view");
-		((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv27) || (__nsh_ho[__nsh_hk] = __nsh_hv27))(props, "ref");
-		bindProp(__nsh_hv27, "onPress", () => props.onPress);
-		bindProp(__nsh_hv27, "style", () => ({
+		const __nsh_hv31 = element("view");
+		((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv31) || (__nsh_ho[__nsh_hk] = __nsh_hv31))(props, "ref");
+		bindProp(__nsh_hv31, "onPress", () => props.onPress);
+		bindProp(__nsh_hv31, "style", () => ({
 			flexDirection: "row",
 			alignItems: "center",
 			paddingVertical: 11,
@@ -3370,31 +3610,31 @@ function Row(props) {
 			borderWidth: 1,
 			borderColor: props.selected ? C.borderActive : C.border
 		}));
-		const __nsh_hv28 = element("view");
-		prop(__nsh_hv28, "style", {
+		const __nsh_hv32 = element("view");
+		prop(__nsh_hv32, "style", {
 			flex: 1,
 			marginLeft: 13
 		});
-		const __nsh_hv29 = element("text");
-		bindProp(__nsh_hv29, "style", () => ({
+		const __nsh_hv33 = element("text");
+		bindProp(__nsh_hv33, "style", () => ({
 			color: props.selected ? C.text : C.textSoft,
 			fontSize: 17,
 			fontWeight: "600"
 		}));
-		insert(__nsh_hv29, () => props.title);
-		append(__nsh_hv28, __nsh_hv29);
-		insert(__nsh_hv28, () => props.subtitle ? (() => {
-			const __nsh_hv30 = element("text");
-			bindProp(__nsh_hv30, "style", () => ({
+		insert(__nsh_hv33, () => props.title);
+		append(__nsh_hv32, __nsh_hv33);
+		insert(__nsh_hv32, () => props.subtitle ? (() => {
+			const __nsh_hv34 = element("text");
+			bindProp(__nsh_hv34, "style", () => ({
 				color: C.faint,
 				fontSize: 11,
 				marginTop: 3
 			}));
-			insert(__nsh_hv30, () => props.subtitle);
-			return __nsh_hv30;
+			insert(__nsh_hv34, () => props.subtitle);
+			return __nsh_hv34;
 		})() : null);
-		append(__nsh_hv27, __nsh_hv28);
-		insert(__nsh_hv27, component(GameIcon, {
+		append(__nsh_hv31, __nsh_hv32);
+		insert(__nsh_hv31, component(GameIcon, {
 			get icon() {
 				return props.icon;
 			},
@@ -3404,21 +3644,26 @@ function Row(props) {
 			get selected() {
 				return props.selected;
 			}
-		}), __nsh_hv28);
-		insert(__nsh_hv27, () => props.running !== void 0 ? component(StatusDot, { get running() {
+		}), __nsh_hv32);
+		insert(__nsh_hv31, () => props.busy ? (() => {
+			const __nsh_hv35 = element("view");
+			prop(__nsh_hv35, "style", { marginLeft: 10 });
+			insert(__nsh_hv35, component(Spinner, { size: 16 }));
+			return __nsh_hv35;
+		})() : props.running !== void 0 ? component(StatusDot, { get running() {
 			return props.running;
 		} }) : null);
-		return __nsh_hv27;
+		return __nsh_hv31;
 	})();
 }
 /** 管理页的大按钮：危险操作用红色，普通操作用蓝色。 */
 function ActionRow(props) {
 	const danger = props.tone === "danger";
 	return (() => {
-		const __nsh_hv31 = element("view");
-		((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv31) || (__nsh_ho[__nsh_hk] = __nsh_hv31))(props, "ref");
-		bindProp(__nsh_hv31, "onPress", () => props.onPress);
-		bindProp(__nsh_hv31, "style", () => ({
+		const __nsh_hv36 = element("view");
+		((__nsh_ho, __nsh_hk) => ref(__nsh_ho[__nsh_hk], __nsh_hv36) || (__nsh_ho[__nsh_hk] = __nsh_hv36))(props, "ref");
+		bindProp(__nsh_hv36, "onPress", () => props.onPress);
+		bindProp(__nsh_hv36, "style", () => ({
 			flexDirection: "row",
 			alignItems: "center",
 			paddingVertical: 18,
@@ -3429,45 +3674,45 @@ function ActionRow(props) {
 			borderWidth: 1,
 			borderColor: props.selected ? danger ? C.danger : C.borderActive : C.border
 		}));
-		const __nsh_hv32 = element("view");
-		prop(__nsh_hv32, "style", {
+		const __nsh_hv37 = element("view");
+		prop(__nsh_hv37, "style", {
 			width: 6,
 			alignItems: "center"
 		});
-		insert(__nsh_hv32, () => props.selected ? (() => {
-			const __nsh_hv33 = element("view");
-			bindProp(__nsh_hv33, "style", () => ({
+		insert(__nsh_hv37, () => props.selected ? (() => {
+			const __nsh_hv38 = element("view");
+			bindProp(__nsh_hv38, "style", () => ({
 				width: 4,
 				height: 34,
 				borderRadius: 2,
 				backgroundColor: danger ? C.danger : C.accent
 			}));
-			return __nsh_hv33;
+			return __nsh_hv38;
 		})() : null);
-		const __nsh_hv34 = element("view");
-		prop(__nsh_hv34, "style", {
+		const __nsh_hv39 = element("view");
+		prop(__nsh_hv39, "style", {
 			flex: 1,
 			marginLeft: 14
 		});
-		const __nsh_hv35 = element("text");
-		bindProp(__nsh_hv35, "style", () => ({
+		const __nsh_hv40 = element("text");
+		bindProp(__nsh_hv40, "style", () => ({
 			color: C.text,
 			fontSize: 19,
 			fontWeight: "bold"
 		}));
-		insert(__nsh_hv35, () => props.title);
-		const __nsh_hv36 = element("text");
-		bindProp(__nsh_hv36, "style", () => ({
+		insert(__nsh_hv40, () => props.title);
+		const __nsh_hv41 = element("text");
+		bindProp(__nsh_hv41, "style", () => ({
 			color: C.faint,
 			fontSize: 12,
 			marginTop: 5
 		}));
-		insert(__nsh_hv36, () => props.detail);
-		append(__nsh_hv34, __nsh_hv35);
-		append(__nsh_hv34, __nsh_hv36);
-		append(__nsh_hv31, __nsh_hv32);
-		append(__nsh_hv31, __nsh_hv34);
-		return __nsh_hv31;
+		insert(__nsh_hv41, () => props.detail);
+		append(__nsh_hv39, __nsh_hv40);
+		append(__nsh_hv39, __nsh_hv41);
+		append(__nsh_hv36, __nsh_hv37);
+		append(__nsh_hv36, __nsh_hv39);
+		return __nsh_hv36;
 	})();
 }
 /** 按键图例：随最近一次输入设备（手柄 / 键盘 / 鼠标）实时切换文案。 */
@@ -3476,70 +3721,147 @@ function keyHints(mode) {
 	if (mode === "mouse") return "点击 选择/执行 · 进程页点选后按 X 或 Delete 结束进程";
 	return "摇杆 滚动(推住加速) · 方向键 选择/切页 · A 确认 · X 结束进程 · B 返回 · LB/RB 切页 · Y 筛选";
 }
-/** 底部固定高度区域：提示条与按键图例共用同一块高度，避免打开时上下跳动。 */
+/**
+* 底部固定高度区域：提示条与按键图例共用同一块高度，避免打开时上下跳动。
+* 启动中时提示条升级为进度条：行内旋转指示 + 已等待秒数/该阶段上限 + 细进度线；
+* Steam 游戏进入确认阶段后文案与上限切到「Steam 正在启动」与 90 秒窗口。
+* 所有派生文本都在响应式表达式里读取 props，避免顶层求值导致提示不刷新。
+*/
 function Footer(props) {
-	const text = props.message || (props.busy ? "处理中…" : "");
+	const elapsedMs = () => {
+		const active = props.launch;
+		if (!active) return 0;
+		return Math.max(0, (props.tick ?? active.startedAt) - active.startedAt);
+	};
+	const limitMs = () => {
+		const active = props.launch;
+		return active && active.phase === "steam" ? STEAM_CONFIRM_TIMEOUT_MS : LAUNCH_TIMEOUT_MS;
+	};
+	const text = () => {
+		const active = props.launch;
+		if (active) {
+			const seconds = Math.floor(elapsedMs() / 1e3);
+			const limit = Math.round(limitMs() / 1e3);
+			return `${active.phase === "steam" ? "Steam 正在启动" : "正在启动"}「${active.name}」… ${seconds} 秒 / ${limit} 秒`;
+		}
+		return props.message || (props.busy ? "处理中…" : "");
+	};
+	const tone = () => props.launch ? "info" : props.tone ?? "info";
+	const stripBackground = () => {
+		if (props.launch || props.busy) return C.goldSoft;
+		const current = tone();
+		if (current === "error") return C.dangerSoft;
+		if (current === "success") return C.runningSoft;
+		return text() ? C.goldSoft : "transparent";
+	};
+	const textColor = () => {
+		const current = tone();
+		if (current === "error") return C.danger;
+		if (current === "success") return C.running;
+		return C.gold;
+	};
+	const progressWidth = () => {
+		return `${Math.min(100, Math.max(0, elapsedMs() / limitMs() * 100)).toFixed(1)}%`;
+	};
 	return (() => {
-		const __nsh_hv37 = element("view");
-		prop(__nsh_hv37, "style", {
+		const __nsh_hv42 = element("view");
+		prop(__nsh_hv42, "style", {
 			height: 76,
 			justifyContent: "flex-end"
 		});
-		const __nsh_hv38 = element("view");
-		bindProp(__nsh_hv38, "style", () => ({
-			height: 28,
+		const __nsh_hv43 = element("view");
+		bindProp(__nsh_hv43, "style", () => ({
+			height: 30,
 			borderRadius: 8,
 			paddingHorizontal: 12,
 			justifyContent: "center",
-			backgroundColor: text ? C.goldSoft : "transparent"
+			backgroundColor: stripBackground()
 		}));
-		insert(__nsh_hv38, () => text ? (() => {
-			const __nsh_hv39 = element("text");
-			bindProp(__nsh_hv39, "style", () => ({
-				color: C.gold,
-				fontSize: 12
+		const __nsh_hv44 = element("view");
+		prop(__nsh_hv44, "style", {
+			flexDirection: "row",
+			alignItems: "center"
+		});
+		const __nsh_hv46 = element("text");
+		bindProp(__nsh_hv46, "style", () => ({
+			color: textColor(),
+			fontSize: 12
+		}));
+		insert(__nsh_hv46, () => text());
+		append(__nsh_hv44, __nsh_hv46);
+		insert(__nsh_hv44, () => props.launch || props.busy ? (() => {
+			const __nsh_hv45 = element("view");
+			prop(__nsh_hv45, "style", { marginRight: 8 });
+			insert(__nsh_hv45, component(Spinner, {
+				size: 12,
+				get color() {
+					return textColor();
+				}
 			}));
-			insert(__nsh_hv39, text);
-			return __nsh_hv39;
+			return __nsh_hv45;
+		})() : null, __nsh_hv46);
+		append(__nsh_hv43, __nsh_hv44);
+		insert(__nsh_hv43, () => props.launch ? (() => {
+			const __nsh_hv47 = element("view");
+			bindProp(__nsh_hv47, "style", () => ({
+				height: 2,
+				borderRadius: 1,
+				backgroundColor: C.border,
+				marginTop: 4
+			}));
+			const __nsh_hv48 = element("view");
+			bindProp(__nsh_hv48, "style", () => ({
+				height: 2,
+				borderRadius: 1,
+				backgroundColor: C.accent,
+				width: progressWidth()
+			}));
+			append(__nsh_hv47, __nsh_hv48);
+			return __nsh_hv47;
 		})() : null);
-		const __nsh_hv40 = element("view");
-		bindProp(__nsh_hv40, "style", () => ({
+		const __nsh_hv49 = element("view");
+		bindProp(__nsh_hv49, "style", () => ({
 			height: 1,
 			backgroundColor: C.border,
-			marginTop: 10,
-			marginBottom: 12
+			marginTop: 8,
+			marginBottom: 10
 		}));
-		const __nsh_hv41 = element("view");
-		prop(__nsh_hv41, "style", {
+		const __nsh_hv50 = element("view");
+		prop(__nsh_hv50, "style", {
 			flexDirection: "row",
 			justifyContent: "space-between",
 			alignItems: "center"
 		});
-		const __nsh_hv42 = element("text");
-		bindProp(__nsh_hv42, "style", () => ({
+		const __nsh_hv51 = element("text");
+		bindProp(__nsh_hv51, "style", () => ({
 			color: C.faint,
 			fontSize: 11
 		}));
-		insert(__nsh_hv42, () => keyHints(props.inputMode));
-		const __nsh_hv43 = element("text");
-		bindProp(__nsh_hv43, "style", () => ({
+		insert(__nsh_hv51, () => keyHints(props.inputMode));
+		const __nsh_hv52 = element("text");
+		bindProp(__nsh_hv52, "style", () => ({
 			color: C.accentDim,
 			fontSize: 11,
 			fontWeight: "bold"
 		}));
-		insert(__nsh_hv43, () => props.inputMode === "keyboard" ? "ESC 关闭" : "XBOX 关闭");
-		append(__nsh_hv41, __nsh_hv42);
-		append(__nsh_hv41, __nsh_hv43);
-		append(__nsh_hv37, __nsh_hv38);
-		append(__nsh_hv37, __nsh_hv40);
-		append(__nsh_hv37, __nsh_hv41);
-		return __nsh_hv37;
+		insert(__nsh_hv52, () => props.inputMode === "keyboard" ? "ESC 关闭" : "XBOX 关闭");
+		append(__nsh_hv50, __nsh_hv51);
+		append(__nsh_hv50, __nsh_hv52);
+		append(__nsh_hv42, __nsh_hv43);
+		append(__nsh_hv42, __nsh_hv49);
+		append(__nsh_hv42, __nsh_hv50);
+		return __nsh_hv42;
 	})();
 }
 
 //#endregion
-//#region src/quick_state.ts
-/** 手柄快捷面板的状态与 host 事件；渲染层在 quick.tsx。 */
+//#region src/quick_signals.ts
+/**
+* 手柄快捷面板的共享信号、提示条与 host.call 封装。
+*
+* 这里只放「状态与底层调用」，动作流程在 `quick_state.ts`（页签/导航/确认）与
+* `quick_launch.ts`（启动游戏状态机）；渲染层在 `quick_tabs.tsx` / `ui.tsx`。
+*/
 /** 宿主首屏参数只在模块加载时读一次：避免在组件渲染期间同步写 signal。 */
 const initialParams = host.params;
 const games = signal(Array.isArray(initialParams?.games) ? initialParams.games : []);
@@ -3556,32 +3878,186 @@ const displayPickerCursor = signal(0);
 const tab = signal("games");
 const cursor = signal(0);
 const message = signal("");
+const messageTone = signal("info");
 const busy = signal(false);
 const processFilter = signal("user");
+/** 列表/动作数据的加载态：空列表 + 加载中显示占位，而不是误报“暂无/没有”。 */
+const gamesLoaded = signal(false);
+const windowsLoading = signal(false);
+/** 面板打开时后台任务会主动推送一次进程列表，首帧即视为“正在读取”。 */
+const processesLoading = signal(true);
+const powerLoading = signal(false);
 const inputMode = signal("gamepad");
 /** 鼠标点击列表/页签时由渲染层调用，把手柄图例切成鼠标文案。 */
 function markMouse() {
 	if (inputMode() !== "mouse") inputMode.update(() => "mouse");
 }
-/** 进程页对当前选中项执行结束进程；供 X 键 / Delete / 鼠标点击复用。 */
-async function killCurrent() {
-	if (tab() !== "processes") return;
-	const process = activeProcesses()[cursor()];
-	if (!process) return;
-	await invoke("kill_process", { pid: process.pid });
-	await invoke("list_processes");
+function showMessage(text, tone = "info") {
+	message.set(text);
+	messageTone.set(tone);
 }
+/** 后端 message 事件只有文本：按常见前缀推断语气，失败/超时一律用错误色。 */
+function toneFor(text) {
+	if (text.includes("失败") || text.includes("超时")) return "error";
+	if (text.startsWith("已")) return "success";
+	return "info";
+}
+/** 后台 host.call 的通用超时：后端异常未应答时也要解除“处理中”并给出提示。 */
+function withTimeout(promise, ms, label) {
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			reject(/* @__PURE__ */ new Error(`${label}超时（${Math.round(ms / 1e3)} 秒未响应）`));
+		}, ms);
+		promise.then((value) => {
+			clearTimeout(timer);
+			resolve(value);
+		}, (reason) => {
+			clearTimeout(timer);
+			reject(reason);
+		});
+	});
+}
+let pending = 0;
+/**
+* host.call：非 quiet 调用标记忙碌；失败时同步到桌面端日志与提示条。
+* quiet 用于页签切换时的静默刷新与启动状态机，避免背景请求让底部文案闪烁“处理中…”。
+*/
+async function invoke(name, data, timeoutMs = 9e3, quiet = false, label = name) {
+	if (!quiet) {
+		pending += 1;
+		busy.set(true);
+	}
+	try {
+		return await withTimeout(host.call(name, data ?? null), timeoutMs, label);
+	} catch (caught) {
+		const text = `失败：${(caught instanceof Error ? caught.message : String(caught)).replace(/^Error:\s*/, "")}`;
+		showMessage(text, "error");
+		host.call("log_error", {
+			source: name,
+			error: text
+		}).catch(() => {});
+		return;
+	} finally {
+		if (!quiet) {
+			pending = Math.max(0, pending - 1);
+			if (pending === 0) busy.set(false);
+		}
+	}
+}
+
+//#endregion
+//#region src/input_pacer.ts
+/**
+* 创建有界队列节流器。
+*
+* - `intervalMs`：两次实际生效之间的最小间隔；
+* - `maxPending`：尾缘最多排队多少个待处理输入（默认 4，约一屏页签数量）。
+*/
+function createPacer(intervalMs, onFire, maxPending = 4) {
+	let lastAt = -Number.MAX_VALUE;
+	const queue = [];
+	let timer = null;
+	const drain = () => {
+		timer = null;
+		const next = queue.shift();
+		if (next === void 0) return;
+		lastAt = Date.now();
+		onFire(next);
+		if (queue.length > 0) timer = setTimeout(drain, intervalMs);
+	};
+	return {
+		push(value) {
+			queue.push(value);
+			while (queue.length > maxPending) queue.shift();
+			if (timer !== null) return;
+			const wait = intervalMs - (Date.now() - lastAt);
+			if (wait <= 0) drain();
+			else timer = setTimeout(drain, wait);
+		},
+		reset() {
+			if (timer !== null) clearTimeout(timer);
+			timer = null;
+			queue.length = 0;
+			lastAt = -Number.MAX_VALUE;
+		}
+	};
+}
+
+//#endregion
+//#region src/quick_launch.ts
+/**
+* 快捷面板的启动游戏接线：共享状态机在 `launch_flow.ts`，这里注入面板自己的
+* invoke / 提示条 / 成功延时关面板 / 超时刷新列表。
+*/
+const flow = createLaunchFlow({
+	call: (name, data, timeoutMs, label) => invoke(name, data, timeoutMs, true, label),
+	notify: showMessage,
+	closePanel: () => {
+		invoke("close_panel", null, 1500, true, "关闭面板");
+	},
+	refresh: () => {
+		invoke("list_games", null, 8e3, true, "刷新游戏");
+	},
+	launchedMessage: (name) => `已启动「${name}」，即将进入游戏…`
+});
+const launching = flow.launching;
+const launchedId = flow.launchedId;
+const launchTick = flow.tick;
+const startLaunch = flow.start;
+const handleLaunchState = flow.handleState;
+
+//#endregion
+//#region src/quick_state.ts
+/**
+* 手柄快捷面板的动作流程：页签切换、导航节流、确认动作、数据刷新与 host 事件装配。
+* 共享信号在 `quick_signals.ts`，启动游戏状态机在 `quick_launch.ts`，渲染在 `quick_tabs.tsx`。
+*/
 const gameRows = [];
 const windowRows = [];
-const processRows = [];
 const powerRows = [];
-let lastNavAt = 0;
-let lastTabSwitchAt = 0;
+let lastWindowsAt = Date.now();
+let lastProcessesAt = 0;
+let lastPowerAt = 0;
+let powerInFlight = false;
 let lastConfirmAt = 0;
 /** 用户进程过滤：与移动端「用户 / 全部」筛选一致。 */
-function activeProcesses() {
-	return processFilter() === "user" ? processes().filter((item) => item.group !== "system") : processes();
-}
+const activeProcesses = computed(() => {
+	const all = processes();
+	return processFilter() === "user" ? all.filter((item) => item.group !== "system") : all;
+});
+/** 进程页展示模型：按分组切成「标题 + 条目」的扁平数组，O(n) 构建且随数据变化缓存。 */
+const processListModel = computed(() => {
+	const rows = [];
+	let cursorIndex = 0;
+	let lastGroup = null;
+	let header = null;
+	for (const process of activeProcesses()) {
+		const group = process.group ?? "background";
+		if (group !== lastGroup) {
+			header = {
+				key: `g:${group}`,
+				header: true,
+				label: GROUP_LABEL[group],
+				count: 0,
+				process: null,
+				cursorIndex: -1
+			};
+			rows.push(header);
+			lastGroup = group;
+		}
+		if (header) header.count += 1;
+		rows.push({
+			key: `p:${process.pid}`,
+			header: false,
+			label: "",
+			count: 0,
+			process,
+			cursorIndex
+		});
+		cursorIndex += 1;
+	}
+	return rows;
+});
 /** 主显示器（找不到主屏时退回第一台）。 */
 function primaryDisplay() {
 	const list = displays();
@@ -3592,15 +4068,16 @@ function formatHz(millihz) {
 	const hz = millihz / 1e3;
 	return Number.isInteger(hz) ? `${hz}Hz` : `${hz.toFixed(1)}Hz`;
 }
-/** 管理页动作清单：睡眠、音量与输出通道、分辨率、服务修复。 */
-function powerItems() {
+/** 管理页动作清单：睡眠、音量与输出通道、分辨率、服务修复。随数据与加载态缓存。 */
+const powerItems = computed(() => {
 	const current = volume();
-	const volumeText = current ? `当前音量 ${current.percent}%${current.muted ? " · 已静音" : ""}` : "音量状态未知";
+	const loading = powerLoading();
+	const volumeText = current ? `当前音量 ${current.percent}%${current.muted ? " · 已静音" : ""}` : loading ? "正在读取音量…" : "音量状态未知";
 	const outputs = audioOutputs();
 	const currentOutput = outputs.find((item) => item.is_default) ?? outputs[0];
-	const outputText = outputs.length === 0 ? "未检测到输出通道" : `${currentOutput?.name ?? "未知设备"}${outputs.length > 1 ? ` · 共 ${outputs.length} 个通道` : ""}`;
+	const outputText = outputs.length === 0 ? loading ? "正在读取输出通道…" : "未检测到输出通道" : `${currentOutput?.name ?? "未知设备"}${outputs.length > 1 ? ` · 共 ${outputs.length} 个通道` : ""}`;
 	const display = primaryDisplay();
-	const displayText = display ? `当前 ${display.current_mode.width}×${display.current_mode.height} @ ${formatHz(display.current_mode.refresh_millihz)} · 确认后进入选择` : "未检测到显示器";
+	const displayText = display ? `当前 ${display.current_mode.width}×${display.current_mode.height} @ ${formatHz(display.current_mode.refresh_millihz)} · 确认后进入选择` : loading ? "正在读取显示器…" : "未检测到显示器";
 	const status = serviceStatus();
 	const serviceText = status ? status.available ? "安全输入服务可用" : status.detail : "正在读取服务状态…";
 	return [
@@ -3648,7 +4125,7 @@ function powerItems() {
 			action: "repair_service"
 		}
 	];
-}
+});
 /** 当前页签的条目数量。 */
 function itemCount() {
 	if (tab() === "games") return games().length;
@@ -3662,84 +4139,82 @@ function clampCursor() {
 	const next = count === 0 ? 0 : Math.min(current, count - 1);
 	if (next !== current) cursor.set(next);
 }
-/** 进程分组后的连续块，供渲染层插入分组标题。 */
-function processGroups() {
-	const blocks = [];
-	for (const item of activeProcesses()) {
-		const key = item.group ?? "background";
-		if (blocks.length === 0 || blocks[blocks.length - 1].key !== key) blocks.push({
-			key,
-			label: GROUP_LABEL[key],
-			items: [item]
-		});
-		else blocks[blocks.length - 1].items.push(item);
-	}
-	return blocks;
+/** 进程页对当前选中项执行结束进程；供 X 键 / Delete / 鼠标点击复用。 */
+async function killCurrent() {
+	if (tab() !== "processes") return;
+	const process = activeProcesses()[cursor()];
+	if (!process) return;
+	if (await invoke("kill_process", { pid: process.pid }, 8e3, false, "结束进程") !== void 0) showMessage(`已结束进程：${process.name}`, "success");
+	await invoke("list_processes", null, 12e3, true, "刷新进程");
 }
-/** 后台 host.call 的通用超时：后端异常未应答时也要解除“处理中”并给出提示。 */
-function withTimeout(promise, ms, label) {
-	return new Promise((resolve, reject) => {
-		const timer = setTimeout(() => {
-			reject(/* @__PURE__ */ new Error(`${label}超时（${Math.round(ms / 1e3)} 秒未响应）`));
-		}, ms);
-		promise.then((value) => {
-			clearTimeout(timer);
-			resolve(value);
-		}, (reason) => {
-			clearTimeout(timer);
-			reject(reason);
-		});
+/**
+* 页签数据刷新策略（stale-while-revalidate）：
+* - 打开面板时后台已推送过一轮数据，切换页签先直接展示；TTL 内不重复枚举；
+* - 超过 TTL 才静默后台刷新，旧列表保留避免闪烁；失败不更新 TTL，下次切回重试；
+* - 同一时刻只允许一个刷新请求在途，快速来回切页签不会堆积进程枚举线程。
+*/
+function loadWindows() {
+	if (windowsLoading()) return;
+	if (Date.now() - lastWindowsAt < 2e3) return;
+	windowsLoading.set(true);
+	invoke("list_windows", null, 8e3, true, "读取窗口").then((result) => {
+		windowsLoading.set(false);
+		if (result !== void 0) lastWindowsAt = Date.now();
 	});
 }
-let pending = 0;
-/** host.call：标记忙碌；失败时同步到桌面端日志。不主动清空上一条提示。 */
-async function invoke(name, data, timeoutMs = 9e3) {
-	pending += 1;
-	busy.update(() => true);
-	try {
-		return await withTimeout(host.call(name, data ?? null), timeoutMs, name);
-	} catch (caught) {
-		const text = `失败：${(caught instanceof Error ? caught.message : String(caught)).replace(/^Error:\s*/, "")}`;
-		message.update(() => text);
-		host.call("log_error", {
-			source: name,
-			error: text
-		}).catch(() => {});
-		return;
-	} finally {
-		pending = Math.max(0, pending - 1);
-		if (pending === 0) busy.update(() => false);
-	}
+function loadProcesses() {
+	if (processesLoading()) return;
+	if (Date.now() - lastProcessesAt < 2e3) return;
+	processesLoading.set(true);
+	invoke("list_processes", null, 12e3, true, "读取进程").then((result) => {
+		processesLoading.set(false);
+		if (result !== void 0) lastProcessesAt = Date.now();
+	});
 }
-/** 切换到指定页签；进入窗口/进程/管理页时顺手拉最新数据。 */
+function loadPower() {
+	if (powerInFlight) return;
+	if (lastPowerAt !== 0 && Date.now() - lastPowerAt < 2e3) return;
+	powerInFlight = true;
+	powerLoading.set(true);
+	const requests = [
+		invoke("get_volume", null, 6e3, true, "读取音量"),
+		invoke("get_audio_outputs", null, 6e3, true, "读取输出通道"),
+		invoke("get_displays", null, 6e3, true, "读取显示器")
+	];
+	Promise.all(requests).then((results) => {
+		powerInFlight = false;
+		powerLoading.set(false);
+		if (results.every((item) => item !== void 0)) lastPowerAt = Date.now();
+	});
+}
+function ensureTabData(next) {
+	if (next === "windows") loadWindows();
+	else if (next === "processes") loadProcesses();
+	else if (next === "power") loadPower();
+}
+/** 切换到指定页签；进入窗口/进程/管理页时按 TTL 顺手刷新数据。 */
 function switchTab(next) {
 	if (tab() === next) return;
 	if (displayPickerOpen()) closeDisplayPicker();
-	tab.update(() => next);
+	tab.set(next);
 	cursor.set(0);
-	message.update(() => "");
-	if (next === "windows") invoke("list_windows");
-	if (next === "processes") invoke("list_processes");
-	if (next === "power") {
-		invoke("get_volume");
-		invoke("get_audio_outputs");
-		invoke("get_displays");
-	}
+	showMessage("", "info");
+	ensureTabData(next);
 }
 /** 打开精简分辨率选择视图；候选由服务端按分辨率档位收敛，通常不超过 8 条。 */
 async function openDisplayPicker() {
-	const result = await invoke("get_display_options");
+	const result = await invoke("get_display_options", null, 8e3, false, "读取分辨率");
 	if (!result) return;
 	const response = result;
 	const options = Array.isArray(response.options) ? response.options : [];
 	if (options.length === 0) {
-		message.update(() => "没有可用的分辨率候选");
+		showMessage("没有可用的分辨率候选", "info");
 		return;
 	}
-	displayOptions.update(() => options);
+	displayOptions.set(options);
 	displayPickerCursor.set(Math.max(0, options.findIndex((item) => item.current)));
 	displayPickerOpen.set(true);
-	message.update(() => "");
+	showMessage("", "info");
 }
 function closeDisplayPicker() {
 	displayPickerOpen.set(false);
@@ -3748,109 +4223,132 @@ function closeDisplayPicker() {
 async function confirmCurrent() {
 	if (displayPickerOpen()) {
 		if (!displayOptions()[displayPickerCursor()]) return;
-		if (await invoke("apply_display_mode", { index: displayPickerCursor() }) !== void 0) closeDisplayPicker();
+		if (await invoke("apply_display_mode", { index: displayPickerCursor() }, 1e4, false, "切换分辨率") !== void 0) closeDisplayPicker();
 		return;
 	}
 	const current = tab();
 	if (current === "games") {
 		const game = games()[cursor()];
 		if (!game) return;
-		if (game.running) await invoke("close", { exe_path: game.exe_path });
-		else await invoke("launch", { id: game.id });
+		if (game.running) await invoke("close", { exe_path: game.exe_path }, 1e4, false, "结束游戏");
+		else startLaunch(game);
 		return;
 	}
 	if (current === "windows") {
 		const window = windows()[cursor()];
-		if (window) await invoke("switch_window", { hwnd: window.hwnd });
+		if (window) await invoke("switch_window", { hwnd: window.hwnd }, 6e3, false, "切换窗口");
 		return;
 	}
 	if (current === "processes") {
-		message.update(() => "按 X / Delete 结束选中的进程");
+		showMessage("按 X / Delete 结束选中的进程", "info");
 		return;
 	}
 	const item = powerItems()[cursor()];
 	if (!item) return;
 	switch (item.action) {
 		case "sleep":
-			await invoke("sleep");
+			await invoke("sleep", null, 6e3, false, "睡眠");
 			break;
 		case "volume_down":
-			await invoke("volume_down");
+			await invoke("volume_down", null, 6e3, false, "降低音量");
 			break;
 		case "volume_up":
-			await invoke("volume_up");
+			await invoke("volume_up", null, 6e3, false, "提高音量");
 			break;
 		case "volume_mute":
-			await invoke("volume_mute");
+			await invoke("volume_mute", null, 6e3, false, "切换静音");
 			break;
 		case "cycle_audio_output":
-			await invoke("cycle_audio_output");
+			await invoke("cycle_audio_output", null, 6e3, false, "切换输出通道");
 			break;
 		case "pick_display_mode":
 			await openDisplayPicker();
 			break;
 		case "repair_service": {
-			const result = await invoke("repair_service", null, 32e4);
-			if (typeof result === "string") message.update(() => result);
+			showMessage("正在修复服务，请在管理员授权（UAC）窗口确认…", "info");
+			const result = await invoke("repair_service", null, 32e4, false, "修复服务");
+			if (typeof result === "string") showMessage(result, "success");
 			break;
 		}
 	}
 }
-/** host 事件只注册一次；由 QuickPanel 首次渲染时调用，管理窗口不会注册这些事件。 */
-let initialized = false;
-function initQuick() {
-	if (initialized) return;
-	initialized = true;
+/** 导航节流：领先触发 + 尾缘排队，连按页签/方向不会丢；提交键另走冷却防误触。 */
+const tabPacer = createPacer(90, (dx) => {
+	const index = TABS.indexOf(tab());
+	const next = TABS[(index + (dx > 0 ? 1 : -1) + TABS.length) % TABS.length];
+	switchTab(next);
+});
+const navPacer = createPacer(16, (dy) => {
+	if (displayPickerOpen()) {
+		const count = displayOptions().length;
+		if (count > 0) displayPickerCursor.set((displayPickerCursor() + (dy > 0 ? 1 : -1) + count) % count);
+		return;
+	}
+	const count = itemCount();
+	if (count === 0) return;
+	cursor.set((cursor() + (dy > 0 ? 1 : -1) + count) % count);
+});
+/** 三个列表推送：数据到达即清加载态并刷新 TTL，同时把越界光标夹回合法范围。 */
+function registerListEvents() {
 	host.on("games", (data) => {
 		const list = data;
-		if (Array.isArray(list)) {
-			games.update(() => list);
-			clampCursor();
-		}
+		if (!Array.isArray(list)) return;
+		games.set(list);
+		gamesLoaded.set(true);
+		clampCursor();
 	});
 	host.on("windows", (data) => {
 		const list = data;
-		if (Array.isArray(list)) {
-			windows.update(() => list);
-			clampCursor();
-		}
+		if (!Array.isArray(list)) return;
+		windows.set(list);
+		windowsLoading.set(false);
+		lastWindowsAt = Date.now();
+		clampCursor();
 	});
 	host.on("processes", (data) => {
 		const list = data;
-		if (Array.isArray(list)) {
-			processes.update(() => list);
-			clampCursor();
-		}
+		if (!Array.isArray(list)) return;
+		processes.set(list);
+		processesLoading.set(false);
+		lastProcessesAt = Date.now();
+		clampCursor();
 	});
+}
+/** 服务状态、音量 / 输出通道 / 显示器与分辨率候选等背景快照。 */
+function registerStatusEvents() {
 	host.on("service_status", (data) => {
 		const status = data;
-		if (status) serviceStatus.update(() => status);
+		if (status) serviceStatus.set(status);
 	});
 	host.on("volume_status", (data) => {
 		const status = data;
-		if (status) volume.update(() => status);
+		if (status) volume.set(status);
 	});
 	host.on("audio_outputs", (data) => {
 		const response = data;
-		if (response && Array.isArray(response.devices)) audioOutputs.update(() => response.devices);
+		if (response && Array.isArray(response.devices)) audioOutputs.set(response.devices);
 	});
 	host.on("displays", (data) => {
 		const list = data;
-		if (Array.isArray(list)) displays.update(() => list);
+		if (Array.isArray(list)) displays.set(list);
 	});
 	host.on("display_options", (data) => {
 		const response = data;
 		if (response && Array.isArray(response.options)) {
-			displayOptions.update(() => response.options);
+			displayOptions.set(response.options);
 			const count = response.options.length;
 			if (count > 0 && displayPickerCursor() >= count) displayPickerCursor.set(0);
 		}
 	});
+}
+/** 提示条、启动终态、输入设备图例与导航/确认/返回等语义事件。 */
+function registerActionEvents() {
 	host.on("message", (data) => {
-		if (typeof data === "string") message.update(() => data);
+		if (typeof data === "string") showMessage(data, toneFor(data));
 	});
+	host.on("launch_state", handleLaunchState);
 	host.on("input_mode", (data) => {
-		if (data === "gamepad" || data === "keyboard" || data === "mouse") inputMode.update(() => data);
+		if (data === "gamepad" || data === "keyboard" || data === "mouse") inputMode.set(data);
 	});
 	host.on("request_kill", () => {
 		killCurrent();
@@ -3863,47 +4361,24 @@ function initQuick() {
 		if (tab() === "windows") {
 			const window = windows()[cursor()];
 			if (window) {
-				invoke("close_window", { hwnd: window.hwnd }).then(() => invoke("list_windows"));
+				invoke("close_window", { hwnd: window.hwnd }, 6e3, false, "关闭窗口").then(() => invoke("list_windows", null, 8e3, true, "刷新窗口"));
 				return;
 			}
 		}
-		invoke("close_panel");
+		invoke("close_panel", null, 1500, false, "关闭面板");
 	});
 	host.on("toggle_filter", () => {
 		if (tab() !== "processes") return;
 		const next = processFilter() === "user" ? "all" : "user";
-		processFilter.update(() => next);
+		processFilter.set(next);
 		cursor.set(0);
-		message.update(() => next === "user" ? "仅显示用户进程" : "显示全部进程");
+		showMessage(next === "user" ? "仅显示用户进程" : "显示全部进程", "info");
 	});
 	host.on("nav", (data) => {
 		const nav = data;
 		if (!nav) return;
-		if (displayPickerOpen()) {
-			if (nav.dy === 0) return;
-			const now = Date.now();
-			if (now - lastNavAt < 20) return;
-			lastNavAt = now;
-			const count = displayOptions().length;
-			if (count > 0) displayPickerCursor.set((displayPickerCursor() + (nav.dy > 0 ? 1 : -1) + count) % count);
-			return;
-		}
-		const now = Date.now();
-		if (nav.dx !== 0) {
-			if (now - lastTabSwitchAt < 120) return;
-			lastTabSwitchAt = now;
-			const index = TABS.indexOf(tab());
-			const next = TABS[(index + (nav.dx > 0 ? 1 : -1) + TABS.length) % TABS.length];
-			switchTab(next);
-			return;
-		}
-		if (nav.dy !== 0) {
-			if (now - lastNavAt < 20) return;
-			lastNavAt = now;
-			const count = itemCount();
-			if (count === 0) return;
-			cursor.set((cursor() + (nav.dy > 0 ? 1 : -1) + count) % count);
-		}
+		if (nav.dx) tabPacer.push(nav.dx > 0 ? 1 : -1);
+		if (nav.dy) navPacer.push(nav.dy > 0 ? 1 : -1);
 	});
 	host.on("confirm", () => {
 		const now = Date.now();
@@ -3911,26 +4386,76 @@ function initQuick() {
 		lastConfirmAt = now;
 		confirmCurrent();
 	});
+}
+/** host 事件只注册一次；由 QuickPanel 首次渲染时调用，管理窗口不会注册这些事件。 */
+let initialized = false;
+function initQuick() {
+	if (initialized) return;
+	initialized = true;
+	registerListEvents();
+	registerStatusEvents();
+	registerActionEvents();
 	setTimeout(() => {
-		invoke("service_status");
-		invoke("get_volume");
-		invoke("get_audio_outputs");
-		invoke("get_displays");
+		invoke("service_status", null, 8e3, true, "读取服务状态");
+		loadPower();
 	}, 0);
 }
 
 //#endregion
-//#region src/quick.tsx
-/** 手柄快捷面板：手柄 / 键盘 / 鼠标都能操作的高频动作面板。 */
-/** 渲染后把当前选中行滚进可视区（nearest 只滚动必要的距离）。 */
+//#region src/quick_tabs.tsx
+/**
+* 手柄快捷面板的页签渲染：游戏 / 窗口 / 进程 / 管理 + 分辨率选择视图。
+* 只做展示与事件绑定；状态与动作在 quick_state.ts / quick_launch.ts / quick_signals.ts。
+*/
+/** 非进程页的选中项滚动：保留按行 ref 的 nearest 行为。 */
 effect(() => {
 	const current = cursor();
-	const activeTab = tab();
-	const node = (activeTab === "games" ? gameRows : activeTab === "windows" ? windowRows : activeTab === "processes" ? processRows : powerRows)[current] ?? null;
+	const active = tab();
+	games();
+	windows();
+	powerItems();
+	if (active === "processes" || displayPickerOpen()) return;
+	const node = (active === "games" ? gameRows : active === "windows" ? windowRows : powerRows)[current] ?? null;
 	if (node) node.reveal({
 		vertical: "nearest",
 		horizontal: "nearest",
 		animated: false
+	});
+});
+/** 进程页虚拟列表：只渲染视口附近的行；用可见范围判断是否需要滚动到选中项。 */
+let processList = null;
+let visibleFirst = 0;
+let visibleLast = -1;
+function noteProcessViewable(info) {
+	let first = Number.MAX_SAFE_INTEGER;
+	let last = -1;
+	for (const token of info.viewableItems) {
+		if (!token.isViewable) continue;
+		if (token.index < first) first = token.index;
+		if (token.index > last) last = token.index;
+	}
+	if (last >= 0) {
+		visibleFirst = first;
+		visibleLast = last;
+	}
+}
+effect(() => {
+	const current = cursor();
+	if (tab() !== "processes" || displayPickerOpen()) {
+		visibleLast = -1;
+		return;
+	}
+	const flat = processListModel().findIndex((row) => !row.header && row.cursorIndex === current);
+	if (flat < 0 || visibleLast < 0 || !processList) return;
+	if (flat < visibleFirst) processList.scrollToIndex({
+		index: flat,
+		animated: false,
+		viewPosition: 0
+	});
+	else if (flat > visibleLast) processList.scrollToIndex({
+		index: flat,
+		animated: false,
+		viewPosition: 1
 	});
 });
 function gamesTab() {
@@ -3946,7 +4471,7 @@ function gamesTab() {
 			get count() {
 				return list.length;
 			}
-		}), () => list.length === 0 ? (() => {
+		}), () => list.length === 0 ? gamesLoaded() ? (() => {
 			const __nsh_hv1 = element("view");
 			prop(__nsh_hv1, "style", {
 				paddingVertical: 48,
@@ -3960,7 +4485,7 @@ function gamesTab() {
 				onPress: () => {}
 			}));
 			return __nsh_hv1;
-		})() : component(ScrollList, { get children() {
+		})() : component(LoadingBlock, { label: "正在读取游戏列表…" }) : component(ScrollList, { get children() {
 			return list.map((game, index) => component(Row, {
 				ref: (node) => {
 					gameRows[index] = node;
@@ -3972,19 +4497,22 @@ function gamesTab() {
 					return game.name;
 				},
 				get subtitle() {
-					return game.running ? "运行中 · 确认结束" : "未运行 · 确认启动";
+					return launching()?.id === game.id ? `${launching()?.phase === "steam" ? "Steam 启动中" : "启动中"}… 已等待 ${Math.max(0, Math.floor((launchTick() - (launching()?.startedAt ?? 0)) / 1e3))} 秒` : launchedId() === game.id ? "已启动 · 即将进入游戏" : game.running ? "运行中 · 确认结束" : "未运行 · 确认启动";
 				},
 				get selected() {
 					return tab() === "games" && cursor() === index;
 				},
 				get running() {
-					return game.running;
+					return game.running || launchedId() === game.id;
+				},
+				get busy() {
+					return launching()?.id === game.id;
 				},
 				onPress: () => {
 					markMouse();
 					cursor.set(index);
-					if (game.running) invoke("close", { exe_path: game.exe_path });
-					else invoke("launch", { id: game.id });
+					if (game.running) invoke("close", { exe_path: game.exe_path }, 1e4, false, "结束游戏");
+					else startLaunch(game);
 				}
 			}));
 		} })]);
@@ -4004,7 +4532,7 @@ function windowsTab() {
 			get count() {
 				return list.length;
 			}
-		}), () => list.length === 0 ? (() => {
+		}), () => list.length === 0 ? windowsLoading() ? component(LoadingBlock, { label: "正在读取窗口列表…" }) : (() => {
 			const __nsh_hv3 = element("view");
 			prop(__nsh_hv3, "style", {
 				paddingVertical: 48,
@@ -4040,7 +4568,7 @@ function windowsTab() {
 				onPress: () => {
 					markMouse();
 					cursor.set(index);
-					invoke("switch_window", { hwnd: window.hwnd });
+					invoke("switch_window", { hwnd: window.hwnd }, 6e3, false, "切换窗口");
 				}
 			}));
 		} })]);
@@ -4048,71 +4576,81 @@ function windowsTab() {
 	})();
 }
 function processesTab() {
-	const list = activeProcesses();
 	return (() => {
 		const __nsh_hv4 = element("view");
 		prop(__nsh_hv4, "style", {
 			flex: 1,
 			minHeight: 0
 		});
-		insert(__nsh_hv4, [component(SectionTitle, {
-			get title() {
-				return list.length ? "运行进程" : "运行进程（空）";
-			},
-			get count() {
-				return list.length;
-			}
-		}), () => list.length === 0 ? (() => {
-			const __nsh_hv5 = element("view");
-			prop(__nsh_hv5, "style", {
-				paddingVertical: 48,
-				alignItems: "center"
-			});
-			insert(__nsh_hv5, component(Row, {
-				title: "没有可管理的进程",
-				selected: false,
-				icon: null,
-				onPress: () => {}
-			}));
-			return __nsh_hv5;
-		})() : component(ScrollList, { get children() {
-			return processGroups().map((group) => (() => {
-				const __nsh_hv6 = element("view");
-				insert(__nsh_hv6, [component(SectionTitle, {
-					get title() {
-						return group.label;
-					},
-					get count() {
-						return group.items.length;
-					}
-				}), () => group.items.map((process) => {
-					const index = list.indexOf(process);
-					return component(Row, {
-						ref: (node) => {
-							processRows[index] = node;
+		insert(__nsh_hv4, [
+			component(SectionTitle, {
+				get title() {
+					return activeProcesses().length ? "运行进程" : "运行进程（空）";
+				},
+				get count() {
+					return activeProcesses().length;
+				}
+			}),
+			() => activeProcesses().length === 0 ? processesLoading() ? component(LoadingBlock, { label: "正在读取进程列表…" }) : (() => {
+				const __nsh_hv5 = element("view");
+				prop(__nsh_hv5, "style", {
+					paddingVertical: 48,
+					alignItems: "center"
+				});
+				insert(__nsh_hv5, component(Row, {
+					title: "没有可管理的进程",
+					selected: false,
+					icon: null,
+					onPress: () => {}
+				}));
+				return __nsh_hv5;
+			})() : null,
+			component(list, {
+				style: {
+					flex: 1,
+					minHeight: 0
+				},
+				get each() {
+					return processListModel();
+				},
+				estimatedItemSize: 68,
+				keyExtractor: (row) => row.key,
+				ref: (node) => {
+					processList = node;
+				},
+				onViewableItemsChange: noteProcessViewable,
+				children: (item) => (() => {
+					const __nsh_hv6 = element("view");
+					insert(__nsh_hv6, () => item().header ? component(SectionTitle, {
+						get title() {
+							return item().label;
 						},
+						get count() {
+							return item().count;
+						}
+					}) : component(Row, {
 						get icon() {
-							return process.icon;
+							return item().process?.icon;
 						},
 						get title() {
-							return process.name;
+							return item().process?.name ?? "";
 						},
 						get subtitle() {
-							return `PID ${process.pid}`;
+							return `PID ${item().process?.pid ?? 0}`;
 						},
 						get selected() {
-							return tab() === "processes" && cursor() === index;
+							return tab() === "processes" && cursor() === item().cursorIndex;
 						},
 						onPress: () => {
 							markMouse();
-							cursor.set(index);
+							cursor.set(item().cursorIndex);
 							killCurrent();
 						}
-					});
-				})]);
-				return __nsh_hv6;
-			})());
-		} })]);
+					}));
+					return __nsh_hv6;
+				})()
+			})
+		]);
 		return __nsh_hv4;
 	})();
 }
@@ -4224,48 +4762,51 @@ function ScrollList(props) {
 		return __nsh_hv11;
 	})();
 }
+
+//#endregion
+//#region src/quick.tsx
 function QuickPanel() {
 	initQuick();
 	return (() => {
-		const __nsh_hv12 = element("view");
-		prop(__nsh_hv12, "testID", "root");
-		bindProp(__nsh_hv12, "style", () => ({
+		const __nsh_hv0 = element("view");
+		prop(__nsh_hv0, "testID", "root");
+		bindProp(__nsh_hv0, "style", () => ({
 			flex: 1,
 			backgroundColor: C.bg
 		}));
-		const __nsh_hv13 = element("view");
-		prop(__nsh_hv13, "style", {
+		const __nsh_hv1 = element("view");
+		prop(__nsh_hv1, "style", {
 			flex: 1,
 			paddingTop: 28,
 			paddingBottom: 10,
 			paddingLeft: 24,
 			paddingRight: 24
 		});
-		const __nsh_hv14 = element("view");
-		bindProp(__nsh_hv14, "style", () => ({
+		const __nsh_hv2 = element("view");
+		bindProp(__nsh_hv2, "style", () => ({
 			height: 1,
 			backgroundColor: C.border,
 			marginTop: 22
 		}));
-		const __nsh_hv15 = element("view");
-		prop(__nsh_hv15, "style", {
+		const __nsh_hv3 = element("view");
+		prop(__nsh_hv3, "style", {
 			flex: 1,
 			minHeight: 0
 		});
-		insert(__nsh_hv15, [
+		insert(__nsh_hv3, [
 			() => displayPickerOpen() ? displayPicker() : null,
 			() => !displayPickerOpen() && tab() === "games" ? gamesTab() : null,
 			() => !displayPickerOpen() && tab() === "windows" ? windowsTab() : null,
 			() => !displayPickerOpen() && tab() === "processes" ? processesTab() : null,
 			() => !displayPickerOpen() && tab() === "power" ? powerTab() : null
 		]);
-		append(__nsh_hv13, __nsh_hv14);
-		append(__nsh_hv13, __nsh_hv15);
-		insert(__nsh_hv13, component(Header, { onClose: () => {
+		append(__nsh_hv1, __nsh_hv2);
+		append(__nsh_hv1, __nsh_hv3);
+		insert(__nsh_hv1, component(Header, { onClose: () => {
 			markMouse();
-			invoke("close_panel");
-		} }), __nsh_hv14);
-		insert(__nsh_hv13, component(TabBar, {
+			invoke("close_panel", null, 1500, false, "关闭面板");
+		} }), __nsh_hv2);
+		insert(__nsh_hv1, component(TabBar, {
 			get active() {
 				return tab();
 			},
@@ -4273,20 +4814,29 @@ function QuickPanel() {
 				markMouse();
 				switchTab(next);
 			}
-		}), __nsh_hv15);
-		insert(__nsh_hv13, component(Footer, {
+		}), __nsh_hv3);
+		insert(__nsh_hv1, component(Footer, {
 			get message() {
 				return message();
+			},
+			get tone() {
+				return messageTone();
 			},
 			get busy() {
 				return busy();
 			},
 			get inputMode() {
 				return inputMode();
+			},
+			get launch() {
+				return launching();
+			},
+			get tick() {
+				return launchTick();
 			}
 		}));
-		append(__nsh_hv12, __nsh_hv13);
-		return __nsh_hv12;
+		append(__nsh_hv0, __nsh_hv1);
+		return __nsh_hv0;
 	})();
 }
 

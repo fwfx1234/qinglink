@@ -6,6 +6,7 @@
 //! `docs/architecture.md` 第 4 节。
 
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use qinglink_protocol::service_ipc::DesktopCommand;
@@ -19,7 +20,9 @@ use crate::input_install;
 use crate::pairing::{self, PairingPrompt, PromptEvent};
 use crate::service::ServiceClient;
 use crate::state::DesktopState;
-use crate::tray::{TrayAction, TrayController, TrayEvent, TrayRetryResult, TrayStatus};
+use crate::tray::{
+    TrayAction, TrayController, TrayEvent, TrayNotice, TrayNoticeLevel, TrayRetryResult, TrayStatus,
+};
 
 /// Main-loop period: drives the Windows message pump and status sync.
 const TICK: Duration = Duration::from_millis(50);
@@ -45,6 +48,9 @@ struct Loop<'a> {
     exit_request: Option<ExitRequest>,
     /// 托盘「保持唤醒」当前勾选值，用于按服务快照做变化同步。
     tray_keep_awake: bool,
+    /// 后台线程向主循环投递的通知；托盘气泡只能在 main 线程弹。
+    notice_tx: Sender<TrayNotice>,
+    notice_rx: Receiver<TrayNotice>,
 }
 
 /// 跑主循环，返回退出原因。
@@ -63,6 +69,7 @@ pub fn run(desktop: &mut Desktop) -> ExitRequest {
         panel_fallback_opened,
         ..
     } = desktop;
+    let (notice_tx, notice_rx) = std::sync::mpsc::channel();
     let mut state = Loop {
         tray_rx,
         tray,
@@ -76,9 +83,12 @@ pub fn run(desktop: &mut Desktop) -> ExitRequest {
         next_tooltip: Instant::now(),
         exit_request: None,
         tray_keep_awake: false,
+        notice_tx,
+        notice_rx,
     };
 
     loop {
+        state.drain_notices();
         state.drain_tray_events();
         state.drain_prompt_events();
         state.drain_gamepad_events();
@@ -112,6 +122,34 @@ pub fn run(desktop: &mut Desktop) -> ExitRequest {
 }
 
 impl Loop<'_> {
+    /// 把一条通知排给主循环：托盘气泡必须在 main 线程弹，后台线程经此回报结果。
+    fn push_notice(&self, notice: TrayNotice) {
+        if self.notice_tx.send(notice).is_err() {
+            tracing::warn!("主循环通知通道已关闭，丢弃托盘通知");
+        }
+    }
+
+    /// 排空后台线程送来的通知并显示在主线程创建的托盘图标上。
+    fn drain_notices(&mut self) {
+        loop {
+            match self.notice_rx.try_recv() {
+                Ok(notice) => {
+                    if let Some(tray) = self.tray.as_ref() {
+                        tray.notify(notice.level, &notice.title, &notice.body);
+                    } else {
+                        tracing::warn!(
+                            title = %notice.title,
+                            body = %notice.body,
+                            "托盘不可用，无法显示通知"
+                        );
+                    }
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+    }
+
     /// 唤起 nsh 面板。手柄句柄与客户端都在主循环里，模态面板必须在 main 线程打开。
     fn open_panel(&mut self) -> Result<(), String> {
         let Some(watcher) = self.gamepad.as_mut() else {
@@ -251,14 +289,12 @@ impl Loop<'_> {
                     prompt.cancel_succeeded(request_id);
                 }
                 tracing::info!(request_id, "已取消配对请求");
-                tracing::info!("已取消配对请求");
             }
             Err(message) => {
                 if let Some(prompt) = self.prompt.as_mut() {
                     prompt.cancel_failed();
                 }
                 tracing::warn!(request_id, %message, "取消配对请求失败");
-                tracing::error!(%message, "取消配对失败");
             }
         }
     }
@@ -269,6 +305,11 @@ impl Loop<'_> {
             TrayAction::OpenUi => {
                 if let Err(error) = self.open_panel() {
                     tracing::error!(%error, "无法打开面板");
+                    self.push_notice(TrayNotice::new(
+                        TrayNoticeLevel::Error,
+                        "无法打开手柄面板",
+                        error,
+                    ));
                 }
             }
             TrayAction::OpenAdmin => {
@@ -276,7 +317,7 @@ impl Loop<'_> {
                 // 可以同时打开；两扇窗口的关闭请求统一在主循环下一拍处理。
                 crate::nsh_admin::show(self.client.clone(), Arc::clone(self.state));
             }
-            TrayAction::RestartService => restart_service(self.state),
+            TrayAction::RestartService => restart_service(self.state, self.notice_tx.clone()),
             TrayAction::ToggleKeepAwake => {
                 let enabled = !self.state.settings.keep_awake();
                 // 开关由服务进程统一持有。管道调用可能要等服务应答，放到后台线程，
@@ -284,7 +325,7 @@ impl Loop<'_> {
                 // 快照还会再校准（手机端看到的也是这一份状态）。
                 let client = self.client.clone();
                 let settings = Arc::clone(&self.state.settings);
-                let _state = Arc::clone(self.state);
+                let notices = self.notice_tx.clone();
                 std::thread::spawn(move || {
                     match client.call_blocking(
                         DesktopCommand::SetKeepAwake { enabled },
@@ -294,10 +335,39 @@ impl Loop<'_> {
                             let applied = value.as_bool().unwrap_or(enabled);
                             settings.set_keep_awake(applied);
                             tracing::info!(applied, "托盘切换保持唤醒");
+                            let (title, body, level) = if applied != enabled {
+                                (
+                                    "保持唤醒设置未生效",
+                                    format!(
+                                        "请求{}保持唤醒，但服务仍处于{}状态；请稍后重试或检查服务状态",
+                                        if enabled { "开启" } else { "关闭" },
+                                        if applied { "开启" } else { "关闭" },
+                                    ),
+                                    TrayNoticeLevel::Warning,
+                                )
+                            } else {
+                                (
+                                    "保持唤醒",
+                                    String::from(if applied {
+                                        "已开启：系统不会自动进入睡眠"
+                                    } else {
+                                        "已关闭：系统按电源计划睡眠"
+                                    }),
+                                    TrayNoticeLevel::Info,
+                                )
+                            };
+                            let _ = notices.send(TrayNotice::new(level, title, body));
                         }
                         Err(error) => {
                             tracing::error!(%error, "设置保持唤醒失败");
-                            tracing::error!(%error, "设置保持唤醒失败");
+                            let _ = notices.send(TrayNotice::new(
+                                TrayNoticeLevel::Error,
+                                "设置保持唤醒失败",
+                                format!(
+                                    "无法{}保持唤醒：{error}",
+                                    if enabled { "开启" } else { "关闭" }
+                                ),
+                            ));
                         }
                     }
                 });
@@ -334,36 +404,67 @@ impl Loop<'_> {
             tracing::info!("其他实例请求激活，唤起 nsh 面板");
             if let Err(error) = self.open_panel() {
                 tracing::error!(%error, "无法打开面板");
+                self.push_notice(TrayNotice::new(
+                    TrayNoticeLevel::Error,
+                    "无法打开手柄面板",
+                    error,
+                ));
             }
         }
     }
 }
 
-/// 从托盘重启 Windows 服务。提权动作由安全输入子系统完成。
-fn restart_service(state: &Arc<DesktopState>) {
+/// 从托盘重启 Windows 服务。提权动作由安全输入子系统完成，结论经 main 线程弹托盘气泡。
+fn restart_service(state: &Arc<DesktopState>, notices: Sender<TrayNotice>) {
     tracing::info!("托盘请求重启服务");
     let shared = Arc::clone(&state.install_state);
     {
         let Ok(mut install) = shared.lock() else {
+            tracing::error!("服务安装状态锁不可用，无法重启服务");
+            let _ = notices.send(TrayNotice::new(
+                TrayNoticeLevel::Error,
+                "重启服务失败",
+                "服务状态暂不可用，请稍后重试",
+            ));
             return;
         };
         if install.busy {
             tracing::info!("已有服务操作在执行，忽略重复请求");
+            let _ = notices.send(TrayNotice::new(
+                TrayNoticeLevel::Warning,
+                "已有服务操作在执行",
+                "请等待当前操作完成后再重启服务",
+            ));
             return;
         }
         install.busy = true;
         install.result_message = Some("正在重启服务…".into());
     }
+    let _ = notices.send(TrayNotice::new(
+        TrayNoticeLevel::Info,
+        "正在重启服务",
+        "请在管理员授权（UAC）窗口确认",
+    ));
     std::thread::spawn(move || {
         let result = input_install::restart_service_elevated();
         input_install::refresh(&shared);
+        let (message, notice) = match result {
+            Ok(message) => (
+                message.clone(),
+                TrayNotice::new(TrayNoticeLevel::Info, "服务已重启", message),
+            ),
+            Err(error) => {
+                let detail = format!("重启服务失败：{error:#}");
+                let notice =
+                    TrayNotice::new(TrayNoticeLevel::Error, "重启服务失败", detail.clone());
+                (detail, notice)
+            }
+        };
         if let Ok(mut install) = shared.lock() {
             install.busy = false;
-            install.result_message = Some(match result {
-                Ok(message) => message,
-                Err(error) => format!("重启服务失败：{error:#}"),
-            });
+            install.result_message = Some(message);
         }
+        let _ = notices.send(notice);
     });
 }
 

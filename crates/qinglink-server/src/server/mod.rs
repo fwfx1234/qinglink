@@ -19,6 +19,7 @@ pub mod ws_request_handler;
 
 mod catalog;
 mod launch_display;
+pub(crate) mod launch_feedback;
 mod lifecycle;
 mod power_schedule;
 mod process_icon;

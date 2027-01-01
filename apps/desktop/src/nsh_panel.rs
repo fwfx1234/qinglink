@@ -27,6 +27,8 @@ pub(crate) mod games;
 pub(crate) mod icon;
 mod input_mode;
 mod keyboard;
+mod launch;
+mod launch_watch;
 pub(crate) mod media;
 mod stick_scroll;
 pub(crate) mod system;

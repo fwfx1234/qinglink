@@ -41,5 +41,38 @@ pub use menu::{TrayAction, TrayMenu};
 pub use controller::TrayController;
 pub use report::{RegistrationReport, TrayRect, TrayStatus, blocked_reason, build_tooltip};
 
+/// 托盘气泡通知的语义级别，决定系统显示的信息 / 警告 / 错误图标。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayNoticeLevel {
+    /// 普通进展或成功结论。
+    Info,
+    /// 需要留意但不算失败（重复请求、未完全生效）。
+    Warning,
+    /// 操作失败。
+    Error,
+}
+
+/// 后台线程投递给主循环、由主循环挂在托盘图标上显示的一条气泡通知。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayNotice {
+    /// 通知语义级别。
+    pub level: TrayNoticeLevel,
+    /// 标题（短句）。
+    pub title: String,
+    /// 正文（具体原因或结果）。
+    pub body: String,
+}
+
+impl TrayNotice {
+    /// 构造一条通知。
+    pub fn new(level: TrayNoticeLevel, title: impl Into<String>, body: impl Into<String>) -> Self {
+        Self {
+            level,
+            title: title.into(),
+            body: body.into(),
+        }
+    }
+}
+
 pub(crate) use controller::TrayRetryResult;
 pub(crate) use window::TrayEvent;

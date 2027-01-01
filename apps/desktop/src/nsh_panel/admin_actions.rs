@@ -81,7 +81,6 @@ pub(super) fn run_action(
             },
         ),
         "delete" => call(client, DesktopCommand::DeleteApp { id }),
-        "launch" => call(client, DesktopCommand::LaunchApp { id }),
         "rescan" => call(
             client,
             DesktopCommand::RescanApps {

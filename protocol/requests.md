@@ -157,7 +157,7 @@
 | 请求类型 | 载荷字段 | 响应 data | 错误码 | 备注 |
 | --- | --- | --- | --- | --- |
 | `rename_scanner_app` | `id`(string)、`original_name`(string)、`new_name`(string) | `success`(`Success`) / `error` | `RENAME_FAILED` | `original_name` 用于同步内存目录 |
-| `launch_scanner_app` | `id`(string，必填) | `success`(`Success`) / `error` | `LAUNCH_FAILED`、`APP_NOT_FOUND`、`NOT_FOUND` | `steam:bigpicture` 与 `steam:<app_id>` 走 Steam 分支；条目已配置 `launch_mode` 时经显示切换路径启动 |
+| `launch_scanner_app` | `id`(string，必填) | `success`(`Success`) / `error` | `LAUNCH_FAILED`、`APP_NOT_FOUND`、`NOT_FOUND` | `steam:bigpicture` 与 `steam:<app_id>` 走 Steam 分支；条目已配置 `launch_mode` 时经显示切换路径启动；Steam 游戏成功受理后另推 `launch_state`（`handoff` / `launched` / `unconfirmed`，见 `v2.md`「Steam 游戏启动确认」） |
 | `scan_game_directory` | `path`(string，必填)、`kind`(string，默认空) | `game_scan_candidates`(`GameScanCandidates`) / `error` | `GAME_DIR_SCAN_FAILED` | `kind` 只认 `game`，其余（含缺省空串）一律按 `app`；扫描阶段不提取图标 |
 | `add_scanned_games` | `path`(string)、`exe_paths`(string[])、`names`(string[]，可选)、`kind`(string，默认空) | `scanner_apps`(`ScannerApps`) / `error` | `NO_ITEMS_SELECTED`、`ADD_GAMES_FAILED` | 只接受**确实存在**且位于 `path` 之内的 exe，其余被静默过滤；过滤后为空才返回 `NO_ITEMS_SELECTED`；`kind` 为 `app` 时归入 `Application`，否则 `Game` |
 

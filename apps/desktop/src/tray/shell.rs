@@ -9,15 +9,15 @@
 
 use windows::Win32::Foundation::{GetLastError, HWND, RECT};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect,
-    Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_WARNING,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{HICON, KillTimer, SetTimer, WM_APP};
 use windows::core::GUID;
 
 use crate::tray::report::default_tooltip;
-use crate::tray::{RegistrationReport, TrayRect, blocked_reason};
+use crate::tray::{RegistrationReport, TrayNoticeLevel, TrayRect, blocked_reason};
 
 /// Icon identity inside the notification area.
 const ICON_ID: u32 = 1;
@@ -79,6 +79,33 @@ pub(super) fn modify_tooltip(hwnd: HWND, icon: HICON, tooltip: &str) -> bool {
     data.uFlags = NIF_TIP;
     data.hIcon = icon;
     write_tip(&mut data, tooltip);
+    // SAFETY: the structure is fully initialised and only read by the call.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
+}
+
+/// 在托盘图标上弹出一条系统气泡通知；`true` 表示 shell 接受了这条通知。
+///
+/// 通知只看图标是否还挂在通知区域，不改 tooltip 也不重设版本号：`uTimeout` 与
+/// `uVersion` 共用同一段存储，这里按经典气泡写法填 `uTimeout`（Vista 之后由系统
+/// 决定停留时长，但保留赋值可兼容旧行为）。
+pub(super) fn notify_balloon(
+    hwnd: HWND,
+    icon: HICON,
+    level: TrayNoticeLevel,
+    title: &str,
+    body: &str,
+) -> bool {
+    let mut data = blank_notify_data(hwnd);
+    data.uFlags = NIF_INFO;
+    data.hIcon = icon;
+    data.dwInfoFlags = match level {
+        TrayNoticeLevel::Info => NIIF_INFO,
+        TrayNoticeLevel::Warning => NIIF_WARNING,
+        TrayNoticeLevel::Error => NIIF_ERROR,
+    };
+    data.Anonymous.uTimeout = 5000;
+    write_fixed(&mut data.szInfoTitle, title);
+    write_fixed(&mut data.szInfo, body);
     // SAFETY: the structure is fully initialised and only read by the call.
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) }.as_bool()
 }
@@ -250,10 +277,15 @@ fn blank_notify_data(hwnd: HWND) -> NOTIFYICONDATAW {
 
 /// Fill in the tooltip array, truncating on a character boundary.
 fn write_tip(data: &mut NOTIFYICONDATAW, tooltip: &str) {
-    let capacity = data.szTip.len().saturating_sub(1);
-    let encoded: Vec<u16> = tooltip.encode_utf16().take(capacity).collect();
-    data.szTip[..encoded.len()].copy_from_slice(&encoded);
-    for slot in &mut data.szTip[encoded.len()..] {
+    write_fixed(&mut data.szTip, tooltip);
+}
+
+/// 把 UTF-16 文本写进定长数组，按字符边界截断并补 NUL。
+fn write_fixed<const N: usize>(buffer: &mut [u16; N], text: &str) {
+    let capacity = N.saturating_sub(1);
+    let encoded: Vec<u16> = text.encode_utf16().take(capacity).collect();
+    buffer[..encoded.len()].copy_from_slice(&encoded);
+    for slot in &mut buffer[encoded.len()..] {
         *slot = 0;
     }
 }
@@ -265,8 +297,9 @@ pub(super) fn notify_data(hwnd: HWND, handle: HICON) -> NOTIFYICONDATAW {
     data.uCallbackMessage = WM_TRAY_CALLBACK;
     data.hIcon = handle;
     write_tip(&mut data, default_tooltip());
-    // The version field shares storage with `uTimeout`; it is only read when
-    // `NIF_INFO` is set, which never happens here.
+    // The version field shares storage with `uTimeout`; it is set for the
+    // icon registration itself. Balloon notifications build their own data
+    // without touching `uVersion` (see `notify_balloon`).
     data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
     data
 }

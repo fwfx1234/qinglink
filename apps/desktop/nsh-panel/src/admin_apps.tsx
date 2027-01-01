@@ -20,6 +20,7 @@ import {
   selectApp,
   setAppKind,
   snapshot,
+  startAdminLaunch,
 } from "./admin_state";
 import { ADMIN_C as C } from "./types";
 import { AppGlyph, Badge, Button, Card, EmptyBlock, ErrorBanner, inputStyle, LoadState, RowActions } from "./admin_ui";
@@ -169,7 +170,16 @@ function appDetail(props: { item: any; icon?: string }) {
 
       <Card title="启动与删除">
         <RowActions>
-          <Button label="启动条目" onPress={() => { void action("launch", { id }); }} />
+          <Button
+            label="启动条目"
+            onPress={() => {
+              startAdminLaunch({
+                id,
+                name: item.name || id,
+                exe_path: item.exe_path ?? "",
+              });
+            }}
+          />
           <Button label="删除条目" kind="danger" onPress={() => { void action("delete", { id }); }} />
         </RowActions>
         <Text style={{ color: C.faint, fontSize: 11, marginTop: 9 }}>

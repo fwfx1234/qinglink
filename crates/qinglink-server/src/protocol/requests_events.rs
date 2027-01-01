@@ -52,6 +52,20 @@ pub enum WsEvent {
     /// 只在"上一次没有焦点、这次有焦点"时下发一次；焦点一直停在同一个输入框里，
     /// 或离开输入框，都不会触发。客户端据此自动弹出键盘面板，不做其他判断。
     FocusInput,
+    /// Steam 游戏启动确认状态变化（服务端 `launch_scanner_app` 发起）。
+    ///
+    /// `state` 取值：`handoff`（已交给 Steam，等待游戏进程出现）、`launched`
+    /// （检测到游戏进程或无需确认）、`unconfirmed`（确认窗口内未检测到进程）。
+    /// 仅启动请求本身成功后才推送；同步失败仍由请求的 error 响应返回。
+    LaunchState {
+        /// 目录条目 id（如 `steam:730`）。
+        id: String,
+        /// 确认阶段状态。
+        state: String,
+        /// 需要向用户解释的补充说明（目前仅 `unconfirmed` 携带）。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
 }
 
 /// 前台窗口的详细信息。

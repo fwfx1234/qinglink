@@ -1,5 +1,7 @@
 /** 完整管理窗口的状态与 host 调用；渲染层在 admin.tsx / admin_*.tsx。 */
 import { host, signal } from "nsh";
+import { createLaunchFlow } from "./launch_flow";
+import { LAUNCH_TIMEOUT_MS, STEAM_CONFIRM_TIMEOUT_MS } from "./types";
 
 export type AdminSection = "overview" | "apps" | "devices" | "logs" | "update" | "settings" | "diagnostics";
 
@@ -132,6 +134,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 export function initAdmin(): void {
   if (initialized) return;
   initialized = true;
+  // 启动状态事件与快捷面板共用同一套语义：管理窗口启动游戏也要有进度与确认结果。
+  host.on("launch_state", handleAdminLaunchState);
   // 首次加载推迟到渲染结束后的定时任务里：在渲染/effect 内同步写 signal 会被 nsh 判为
   // "signal written in an effect" 并中断响应式更新链（页面会一直停在初始空态）。
   setTimeout(() => { void reload(); }, 0);
@@ -342,6 +346,36 @@ export async function loadIconCandidates(): Promise<void> {
   if (!Array.isArray(candidates) || candidates.length === 0) {
     message.update(() => "没有找到可选的图标候选");
   }
+}
+
+/**
+ * 管理窗口的启动流程：与快捷面板共用 `launch_flow`，提示落到顶部状态徽标，
+ * 启动成功后不自动关窗（管理窗口是常驻工作窗口）。
+ */
+const adminLaunch = createLaunchFlow({
+  call: (name, data, timeoutMs) => invoke(name, data, timeoutMs),
+  notify: (text, tone) => {
+    if (!text) {
+      message.update(() => "");
+      return;
+    }
+    // 顶部徽标按前缀判定语气：错误统一加「失败：」前缀，便于和成功/进行中区分。
+    message.update(() => (tone === "error" && !text.startsWith("失败") ? `失败：${text}` : text));
+  },
+});
+export const adminLaunching = adminLaunch.launching;
+export const adminLaunchTick = adminLaunch.tick;
+export const startAdminLaunch = adminLaunch.start;
+export const handleAdminLaunchState = adminLaunch.handleState;
+
+/** 顶部徽标显示的启动进度（与快捷面板底部进度条同一口径）。 */
+export function adminLaunchLabel(): string {
+  const active = adminLaunching();
+  if (!active) return "";
+  const limitMs = active.phase === "steam" ? STEAM_CONFIRM_TIMEOUT_MS : LAUNCH_TIMEOUT_MS;
+  const seconds = Math.max(0, Math.floor((adminLaunchTick() - active.startedAt) / 1000));
+  const prefix = active.phase === "steam" ? "Steam 正在启动" : "正在启动";
+  return `${prefix}「${active.name}」… ${seconds} 秒 / ${Math.round(limitMs / 1000)} 秒`;
 }
 
 export function stringify(value: unknown): string {
