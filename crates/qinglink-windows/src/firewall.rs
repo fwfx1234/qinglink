@@ -6,6 +6,10 @@ const RULE_NAME: &str = "QingLink LAN Discovery (UDP 3723)";
 const TCP_RULE_NAME: &str = "QingLink Remote Control (TCP 3721)";
 const DISCOVERY_PORT: &str = "3723";
 const CONTROL_PORT: &str = "3721";
+/// 规则覆盖的网络配置文件：Windows 会把新接入的局域网默认判为「公用」，
+/// 只放行「专用」时这些网络上的发现与连接会被系统防火墙直接拦掉。
+/// 与 Windows 授权弹窗自己生成的规则一致，同时放行专用与公用网络。
+const ALLOWED_PROFILES: &str = "profile=private,public";
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -50,7 +54,7 @@ fn ensure_rule(name: &str, protocol: &str, port: &str) -> Result<()> {
             "action=allow",
             &format!("protocol={protocol}"),
             &format!("localport={port}"),
-            "profile=private",
+            ALLOWED_PROFILES,
         ])
         .status()
         .context("启动 Windows 防火墙配置失败")?;
