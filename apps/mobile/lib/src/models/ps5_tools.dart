@@ -1,9 +1,9 @@
 /// PS5 局域网工具的数据模型。
 ///
-/// 配置均为本地数据，不依赖 PC 配对；持久化落在 `SharedPreferences`。
+/// 配置与扫描结果均为本地数据，不依赖 PC 配对；持久化落在 `SharedPreferences`。
 library;
 
-/// PS5 工具配置（端口与手动填写的主机，不依赖局域网扫描）。
+/// PS5 工具配置（仅存端口与从局域网扫描中选中的主机，不设手输 IP 入口）。
 class Ps5ToolsConfig {
   const Ps5ToolsConfig({
     this.elfldrPort = 9021,
@@ -36,7 +36,7 @@ class Ps5ToolsConfig {
   final String selectedHostName;
 
   /// 主机网卡 MAC（`AA:BB:CC:DD:EE:FF`），用于发送 Wake-on-LAN 唤醒封包；
-  /// 可留空，唤醒时按主机 IP 做 ARP 解析自动补全。
+  /// 由扫描结果或 ARP 自动解析得到，可留空（唤醒时再按 IP 解析）。
   final String selectedHostMac;
   final List<Ps5CustomPanel> customPanels;
 
@@ -94,6 +94,39 @@ class Ps5CustomPanel {
   }
 
   Map<String, dynamic> toJson() => {'name': name, 'port': port, 'path': path};
+}
+
+/// 局域网扫描发现的 PS5 主机。
+class Ps5Host {
+  const Ps5Host({
+    required this.ip,
+    this.hostId = '',
+    this.hostName = '',
+    this.ready = true,
+    this.onlinePorts = const [],
+    this.mac = '',
+  });
+
+  final String ip;
+  final String hostId;
+  final String hostName;
+
+  /// UDP 9302 响应 `200` 为就绪，`620` 为待机；端口兜底发现时默认就绪。
+  final bool ready;
+  final List<int> onlinePorts;
+
+  /// 从邻居表自动读取的网卡 MAC（无则留空，唤醒时再解析）。
+  final String mac;
+
+  String get displayName {
+    if (hostName.isNotEmpty) return hostName;
+    if (hostId.length >= 4) {
+      return 'PS5 · ${hostId.substring(hostId.length - 4)}';
+    }
+    return 'PS5';
+  }
+
+  String get statusLabel => ready ? '就绪' : '待机';
 }
 
 /// 缓存目录中的单个文件。

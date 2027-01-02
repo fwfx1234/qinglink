@@ -1,7 +1,6 @@
-/// PS5 工具二级页：手动配置的主机摘要、唤醒与三个具体工具入口。
+/// PS5 工具二级页：扫描选中的主机摘要、唤醒与三个具体工具入口。
 ///
-/// 三级收纳的中间层；主机不再通过局域网扫描获取，由用户在主机配置弹层中填写
-/// IP / 名称 / MAC，配置仅存手机本地。
+/// 三级收纳的中间层；主机只能从局域网扫描获得，配置仅存手机本地。
 library;
 
 import 'package:flutter/material.dart';
@@ -17,7 +16,6 @@ import '../../theme/app_theme.dart';
 import '../../utils/snackbar_extension.dart';
 import '../../widgets/app_ui.dart';
 import '../common/sub_page_widgets.dart';
-import 'ps5_host_sheet.dart';
 import 'ps5_port_sheet.dart';
 
 /// PS5 工具二级页面。
@@ -31,27 +29,12 @@ class Ps5ToolsScreen extends ConsumerStatefulWidget {
 class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
   bool _waking = false;
 
-  Future<void> _editHost(Ps5ToolsConfig config, {String? error}) async {
-    final input = await showPs5HostSheet(
-      context,
-      ip: config.selectedHostIp,
-      name: config.selectedHostName,
-      mac: config.selectedHostMac,
-      error: error,
-    );
-    if (input == null) return;
-    await ref
-        .read(ps5ToolsConfigProvider.notifier)
-        .saveHost(ip: input.ip, name: input.name, mac: input.mac);
-    if (ref.read(ps5LocalServerProvider).running) {
-      await ref.read(ps5LocalServerProvider.notifier).restart();
-    }
-  }
-
   Future<void> _wake(Ps5ToolsConfig config) async {
     if (_waking) return;
     if (!config.hasHost) {
-      await _editHost(config, error: '请先填写 PS5 主机 IP');
+      if (!mounted) return;
+      context.showErrorSnackBar('请先扫描选择 PS5 主机');
+      await context.push(AppRoutes.ps5Scan);
       return;
     }
     setState(() => _waking = true);
@@ -64,11 +47,7 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
         // ARP 解析成功则回写 MAC，后续唤醒无需重复解析。
         await ref
             .read(ps5ToolsConfigProvider.notifier)
-            .saveHost(
-              ip: config.selectedHostIp,
-              name: config.selectedHostName,
-              mac: outcome.macAddress,
-            );
+            .saveMac(outcome.macAddress);
       }
       if (!mounted) return;
       context.showSuccessSnackBar(
@@ -78,8 +57,8 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
       );
     } on Ps5MacUnresolvedException catch (error) {
       if (!mounted) return;
-      setState(() => _waking = false);
-      await _editHost(config, error: error.message);
+      context.showErrorSnackBar(error.message);
+      await context.push(AppRoutes.ps5Scan);
       return;
     } catch (error) {
       if (mounted) context.showErrorSnackBar('唤醒失败：$error');
@@ -111,10 +90,13 @@ class _Ps5ToolsScreenState extends ConsumerState<Ps5ToolsScreen> {
           children: [
             const SubTopBar(title: 'PS5 工具'),
             const SizedBox(height: AppSpacing.sm),
-            _HostCard(config: config, onTap: () => _editHost(config)),
+            _HostCard(
+              config: config,
+              onTap: () => context.push(AppRoutes.ps5Scan),
+            ),
             const SizedBox(height: AppSpacing.md),
             PrimaryButton(
-              label: config.hasHost ? '唤醒 PS5' : '配置主机并唤醒',
+              label: config.hasHost ? '唤醒 PS5' : '扫描主机并唤醒',
               icon: Icons.power_settings_new_rounded,
               expand: true,
               busy: _waking,
@@ -187,7 +169,7 @@ class _HostCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final subtitle = !config.hasHost
-        ? '未配置主机'
+        ? '未选择主机 · 点击扫描'
         : config.selectedHostMac.isEmpty
         ? config.selectedHostIp
         : '${config.selectedHostIp} · ${config.selectedHostMac}';
@@ -212,7 +194,7 @@ class _HostCard extends StatelessWidget {
                 Text(
                   config.hasHost && config.selectedHostName.isNotEmpty
                       ? config.selectedHostName
-                      : (config.hasHost ? 'PS5 主机' : '选择 PS5 主机'),
+                      : (config.hasHost ? 'PS5 主机' : '扫描选择 PS5 主机'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppText.cardTitle.copyWith(color: palette.textPrimary),

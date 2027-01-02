@@ -1,12 +1,15 @@
-/// PS5 局域网端口探测与本机局域网地址选择。
+/// PS5 局域网端口探测、广播目标与同网段兜底扫描。
 ///
-/// 只探测内置常用端口目录与自定义入口端口，不做全端口扫描；主机地址由用户
-/// 手动填写，不再依赖 UDP 广播发现。本机地址优先选择 Wi-Fi 网段的私有 IPv4，
-/// 并与所选 PS5 主机处于同一 /24 时优先，避免在蜂窝/VPN 接口上取到不可达地址。
+/// 只探测内置常用端口目录与自定义入口端口，不做全端口扫描；
+/// 当 UDP 广播被路由器 AP 隔离阻断时，用同 /24 网段的 TCP 探测兜底发现主机。
+/// 本机地址优先选择 Wi-Fi 网段的私有 IPv4，并与所选 PS5 主机处于同一 /24 时
+/// 优先，避免在蜂窝/VPN 接口上取到不可达地址。
 library;
 
 import 'dart:async';
 import 'dart:io';
+
+import '../models/ps5_tools.dart';
 
 /// TCP 端口探测与本机地址工具。
 class Ps5PortProbe {
@@ -85,6 +88,69 @@ class Ps5PortProbe {
   static Future<String> primaryLanIp({String preferredHostIp = ''}) async {
     final addresses = await localIpv4(preferredHostIp: preferredHostIp);
     return addresses.isEmpty ? '' : addresses.first.address;
+  }
+
+  /// 广播目标：`255.255.255.255` + 本机各 IPv4 网段的 /24 定向广播。
+  static Future<List<InternetAddress>> broadcastTargets() async {
+    final targets = <InternetAddress>{InternetAddress('255.255.255.255')};
+    for (final addr in await localIpv4()) {
+      final parts = addr.address.split('.');
+      if (parts.length != 4) continue;
+      targets.add(InternetAddress('${parts[0]}.${parts[1]}.${parts[2]}.255'));
+    }
+    return targets.toList();
+  }
+
+  /// 与 [preferredHostIp]（或首选局域网地址）同 /24 的主机地址列表。
+  static Future<List<String>> subnetHosts({String preferredHostIp = ''}) async {
+    final addresses = await localIpv4(preferredHostIp: preferredHostIp);
+    if (addresses.isEmpty) return const [];
+    final parts = addresses.first.address.split('.');
+    if (parts.length != 4) return const [];
+    final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+    return [for (var host = 1; host <= 254; host++) '$prefix.$host'];
+  }
+
+  /// 同网段 TCP 兜底扫描：只查 [ports] 中任一端口在线的主机。
+  ///
+  /// [priorityHosts] 中的地址（如邻居表条目）优先探测，缩短发现等待。
+  static Future<List<Ps5Host>> probeSubnet(
+    List<int> ports, {
+    Duration timeout = const Duration(milliseconds: 300),
+    int concurrency = 32,
+    String preferredHostIp = '',
+    List<String> priorityHosts = const [],
+    void Function(int checked, int total)? onProgress,
+  }) async {
+    final subnet = await subnetHosts(preferredHostIp: preferredHostIp);
+    if (subnet.isEmpty || ports.isEmpty) return const [];
+    final priority = priorityHosts.toSet();
+    final hosts = [
+      ...priority.where(subnet.contains),
+      ...subnet.where((ip) => !priority.contains(ip)),
+    ];
+    final found = <Ps5Host>[];
+    var cursor = 0;
+
+    Future<void> worker() async {
+      while (true) {
+        final index = cursor++;
+        if (index >= hosts.length) return;
+        final ip = hosts[index];
+        for (final port in ports) {
+          if (await reachable(ip, port, timeout: timeout)) {
+            final online = await onlinePorts(ip, ports, timeout: timeout);
+            found.add(Ps5Host(ip: ip, ready: true, onlinePorts: online));
+            break;
+          }
+        }
+        onProgress?.call(index + 1, hosts.length);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < concurrency; i++) worker()]);
+    found.sort((a, b) => a.ip.compareTo(b.ip));
+    return found;
   }
 
   /// 虚拟网卡 / 蜂窝接口关键字：分数下调，避免被选作局域网地址。

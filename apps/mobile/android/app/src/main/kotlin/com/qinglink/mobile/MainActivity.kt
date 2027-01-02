@@ -13,6 +13,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.qinglink.mobile/ir"
+    private lateinit var publicStorageChannel: PublicStorageChannel
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -114,6 +115,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, InstallChannel.CHANNEL)
             .setMethodCallHandler(InstallChannel(this))
 
+        // 已下载文件同步到手机公共 Download/QingLink 目录。
+        publicStorageChannel = PublicStorageChannel(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PublicStorageChannel.CHANNEL)
+            .setMethodCallHandler(publicStorageChannel)
+
         // PS5 破解网页本机服务的前台保活通道。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.qinglink.mobile/ps5_service")
             .setMethodCallHandler { call, result ->
@@ -134,5 +140,16 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (::publicStorageChannel.isInitialized) {
+            publicStorageChannel.onRequestPermissionsResult(requestCode, grantResults)
+        }
     }
 }

@@ -22,6 +22,17 @@ class DownloadedFilesNotifier extends AsyncNotifier<List<DownloadedFile>> {
     await GithubDownloadService.saveDownloaded(next);
   }
 
+  /// 记录文件已同步到手机公共下载目录的 URI。
+  Future<void> markSaved(String fileName, String publicUri) async {
+    final current = state.valueOrNull ?? const [];
+    final next = [
+      for (final item in current)
+        item.fileName == fileName ? item.copyWith(publicUri: publicUri) : item,
+    ];
+    state = AsyncData(next);
+    await GithubDownloadService.saveDownloaded(next);
+  }
+
   /// 删除本地文件与列表项。
   Future<void> remove(DownloadedFile file) async {
     try {

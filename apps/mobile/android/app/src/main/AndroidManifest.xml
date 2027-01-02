@@ -3,6 +3,10 @@
     <!-- 红外发射为普通权限，安装时自动授予；缺少它 ConsumerIrManager.transmit 会抛 SecurityException。 -->
     <uses-permission android:name="android.permission.TRANSMIT_IR" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 9 及以下写公共 Download/QingLink 目录需要；Android 10+ 走 MediaStore 无需权限。 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- PS5 破解网页本机 HTTP 服务切后台保活。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

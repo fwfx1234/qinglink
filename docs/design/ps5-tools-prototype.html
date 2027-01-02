@@ -349,9 +349,9 @@ body {
     <button class="chip" data-screen="s21">S20 文件列表</button>
     <button class="chip" data-screen="s22">S21 发送 payload</button>
     <button class="chip" data-screen="s23">S22 离线破解网页</button>
+    <button class="chip" data-screen="scan">S23 扫描本地主机</button>
   </div>
   <div class="chip-group">
-    <button class="chip" onclick="openSheet('host')">主机配置弹层</button>
     <button class="chip" onclick="openSheet('ports')">端口配置弹层</button>
     <button class="chip" onclick="openSheet('custom')">自定义入口弹层</button>
     <button class="chip active" id="themeBtn" onclick="toggleTheme()">亮色</button>
@@ -417,14 +417,14 @@ body {
 
   <!-- ===== 二级：S16 PS5 工具 ===== -->
   <div class="screen" id="s16">
-    <div class="card card-lg row row-tap" onclick="openSheet('host')">
+    <div class="card card-lg row row-tap" onclick="go('scan')">
       <div class="tile-icon tone-brand">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
       </div>
       <div class="row-body">
-        <div class="row-title">PS5 主机</div>
+        <div class="row-title" id="hostName">客厅 PS5</div>
         <div class="row-sub" style="color:var(--brand)" id="hostSummary">192.168.1.26 · 24:A4:3C:18:9F:2B</div>
-        <div class="row-sub mono" id="hostServices">点此修改 IP / 名称 / MAC</div>
+        <div class="row-sub mono" id="hostServices">已扫描主机 · 点击重新扫描</div>
       </div>
       <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
     </div>
@@ -471,6 +471,44 @@ body {
       </div>
       <svg class="chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
     </div>
+  </div>
+
+  <!-- ===== 三级：S23 扫描本地主机 ===== -->
+  <div class="screen" id="scan">
+    <div class="status-strip">
+      <span class="dot"></span>
+      <div class="row-body">
+        <div class="row-title" style="font-size:13px">扫描完成 · 发现 2 台 PS5</div>
+        <div class="row-sub" style="margin-top:1px">UDP 9302 · ARP 邻居 · 同网段端口</div>
+      </div>
+    </div>
+    <div class="section-title">局域网主机</div>
+    <div class="card card-lg" style="margin-bottom:12px">
+      <div class="row">
+        <div class="tile-icon tone-brand">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">客厅 PS5 <span class="svc-chip">就绪</span></div>
+          <div class="row-sub mono">192.168.1.26 · 24:A4:3C:18:9F:2B</div>
+        </div>
+      </div>
+      <div class="svc-row"><span class="svc-chip">8084 Payload Manager</span></div>
+      <button class="primary-btn" style="margin-top:12px" onclick="selectScannedHost('客厅 PS5','192.168.1.26','24:A4:3C:18:9F:2B')">选择</button>
+    </div>
+    <div class="card card-lg" style="margin-bottom:12px">
+      <div class="row">
+        <div class="tile-icon tone-warn">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/><rect x="2" y="6" width="20" height="12" rx="4"/></svg>
+        </div>
+        <div class="row-body">
+          <div class="row-title">PS5 · 8C1F <span class="svc-chip">待机</span></div>
+          <div class="row-sub mono">192.168.1.31 · D8:3A:DD:7C:8C:1F</div>
+        </div>
+      </div>
+      <button class="primary-btn" style="margin-top:12px" onclick="selectScannedHost('PS5 · 8C1F','192.168.1.31','D8:3A:DD:7C:8C:1F')">选择</button>
+    </div>
+    <button class="primary-btn" onclick="toast('正在扫描局域网主机')">重新扫描</button>
   </div>
 
   <!-- ===== 三级：S18 Web 管理面板 ===== -->
@@ -805,20 +843,6 @@ body {
     </div>
   </div>
 
-  <!-- 弹层：主机配置 -->
-  <div class="sheet-mask" id="sheet-host" onclick="if(event.target===this)closeSheets()">
-    <div class="sheet">
-      <div class="handle"></div>
-      <div class="sheet-head"><div class="sheet-title">主机配置</div>
-        <button class="icon-btn" style="width:32px;height:32px" onclick="closeSheets()" aria-label="关闭">✕</button>
-      </div>
-      <div class="field"><label>主机 IP</label><input id="hostIpInput" value="192.168.1.26" placeholder="例如 192.168.1.26"></div>
-      <div class="field"><label>显示名称</label><input id="hostNameInput" value="客厅 PS5" placeholder="可选"></div>
-      <div class="field"><label>MAC 地址（唤醒用，留空自动解析）</label><input id="hostMacInput" value="24:A4:3C:18:9F:2B" placeholder="XX:XX:XX:XX:XX:XX"></div>
-      <button class="primary-btn" onclick="saveHost()">保存</button>
-    </div>
-  </div>
-
   <!-- 弹层：端口配置 -->
   <div class="sheet-mask" id="sheet-ports" onclick="if(event.target===this)closeSheets()">
     <div class="sheet">
@@ -866,16 +890,16 @@ body {
 </div>
 
 <div class="stage-caption">
-  <b>层级：</b>S15 一级工具 Tab（可扩展网格，不重复标题）→「仓库与下载 / 仓库配置」通用能力，与「PS5 工具」并列；S16 二级 PS5 工具（主机配置 + 唤醒）→ S17/S18/S19/S20/S21/S22 三级具体工具。页面不放提示说明文案。
-  <b>面板探测：</b>内置常用工具端口目录仅供探测，探测在线才显示名称与地址；自定义入口同样仅在命中时展示；已配置主机时进入面板页自动探测。
-  <b>主机与下载：</b>主机信息在弹层手动填写 IP / 名称 / MAC（MAC 可留空，唤醒时按 IP 自动 ARP 解析，解析不到提示手填），配置后可 Wake-on-LAN 唤醒；S19 逐库设置「监控 / 可下载」双开关；S18/S20 默认只展示最新 Release、可切换历史版本，下载进入后台队列可取消 / 重试；S21 从已下载或手机文件发到 elfldr（不做通用面板上传）；S22 可展开查看缓存文件，服务显示局域网地址且端口可配置。
+  <b>层级：</b>S15 一级工具 Tab（可扩展网格，不重复标题）→「仓库与下载 / 仓库配置」通用能力，与「PS5 工具」并列；S16 二级 PS5 工具（主机摘要 + 唤醒）→ S17/S18/S19/S20/S21/S22/S23 三级具体工具。页面不放提示说明文案。
+  <b>面板探测：</b>内置常用工具端口目录仅供探测，探测在线才显示名称与地址；自定义入口同样仅在命中时展示；已选中主机时进入面板页自动探测。
+  <b>主机与下载：</b>PS5 主机只能由 S23 局域网扫描发现并选择（UDP 9302 广播 → ARP 邻居单播 → 同 /24 端口兜底），无手输 IP / MAC 入口；MAC 由邻居表自动读取或唤醒时 ARP 解析，选中后可 Wake-on-LAN 唤醒；S19 逐库设置「监控 / 可下载」双开关；S18/S20 默认只展示最新 Release、可切换历史版本，下载进入后台队列可取消 / 重试；S21 从已下载或手机文件发到 elfldr（不做通用面板上传）；S22 可展开查看缓存文件，服务显示局域网地址且端口可配置。
 </div>
 
 </div>
 
 <script>
-const titles = { s16: 'PS5 工具', s18: 'Web 管理面板', s19: '仓库与下载', s20: '仓库配置', s21: 'Release 文件列表', s22: '发送 payload', s23: '离线破解网页' };
-const subActions = { s16: '端口', s18: '端口', s19: '', s20: '', s21: '', s22: '', s23: '' };
+const titles = { s16: 'PS5 工具', s18: 'Web 管理面板', s19: '仓库与下载', s20: '仓库配置', s21: 'Release 文件列表', s22: '发送 payload', s23: '离线破解网页', scan: '扫描本地主机' };
+const subActions = { s16: '端口', s18: '端口', s19: '', s20: '', s21: '', s22: '', s23: '', scan: '' };
 let current = 's15', toastTimer = null, serverOn = true, probed = false, cacheExpanded = false;
 
 function go(id) {
@@ -945,17 +969,16 @@ function toggleCacheFiles() {
   document.getElementById('cacheFiles').style.display = cacheExpanded ? 'block' : 'none';
   document.getElementById('cacheFilesToggle').textContent = (cacheExpanded ? '收起文件（26）' : '查看文件（26）');
 }
-function saveHost() {
-  const ip = document.getElementById('hostIpInput').value.trim();
-  const mac = document.getElementById('hostMacInput').value.trim().toUpperCase();
+function selectScannedHost(name, ip, mac) {
+  document.getElementById('hostName').textContent = name;
   document.getElementById('hostSummary').textContent = ip + ' · ' + (mac || '唤醒时自动解析 MAC');
   document.getElementById('panelIp').textContent = ip;
-  ['discoveredUrl1','discoveredUrl2','customUrl1'].forEach((id, i) => {
+  ['discoveredUrl1','discoveredUrl2','customUrl1'].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.textContent = el.textContent.replace(/http://////[^:]+/, 'http://' + ip);
+    if (el) el.textContent = el.textContent.replace(/http:\/\/[^\/:]+/, 'http://' + ip);
   });
-  closeSheets();
-  toast('主机配置已保存');
+  go('s16');
+  toast('已选择 ' + name);
 }
 function probe() {
   probed = !probed;

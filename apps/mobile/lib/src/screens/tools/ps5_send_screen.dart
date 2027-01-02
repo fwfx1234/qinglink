@@ -16,6 +16,7 @@ import '../../services/github_download_service.dart';
 import '../../services/ps5_payload_service.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/app_dialogs.dart';
+import '../../utils/save_downloaded_file.dart';
 import '../../utils/snackbar_extension.dart';
 import '../../widgets/app_ui.dart';
 import '../common/sub_page_widgets.dart';
@@ -62,7 +63,7 @@ class _Ps5SendScreenState extends ConsumerState<Ps5SendScreen> {
                   const SubTopBar(title: '发送 payload'),
                   StatusStrip(
                     title:
-                        'PS5 · ${config.hasHost ? config.selectedHostIp : '未配置主机'}',
+                        'PS5 · ${config.hasHost ? config.selectedHostIp : '未选择主机'}',
                     online: config.hasHost,
                   ),
                   const SizedBox(height: AppSpacing.md),
@@ -88,6 +89,7 @@ class _Ps5SendScreenState extends ConsumerState<Ps5SendScreen> {
                         selected: _selectedName == file.fileName,
                         onSelect: () =>
                             setState(() => _selectedName = file.fileName),
+                        onSave: () => _save(file),
                         onDelete: () => _delete(file),
                       ),
                       const SizedBox(height: AppSpacing.md),
@@ -190,6 +192,11 @@ class _Ps5SendScreenState extends ConsumerState<Ps5SendScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _save(DownloadedFile file) async {
+    final message = await saveDownloadedFileToPhone(ref: ref, file: file);
+    if (message != null && mounted) context.showSuccessSnackBar(message);
   }
 
   Future<void> _delete(DownloadedFile file) async {

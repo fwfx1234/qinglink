@@ -90,10 +90,12 @@ class DownloadedFileTile extends StatelessWidget {
   const DownloadedFileTile({
     super.key,
     required this.file,
+    required this.onSave,
     required this.onDelete,
   });
 
   final DownloadedFile file;
+  final VoidCallback onSave;
   final VoidCallback onDelete;
 
   @override
@@ -137,9 +139,24 @@ class DownloadedFileTile extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: AppText.tiny.copyWith(color: palette.textSubtle),
                 ),
+                if (file.publicUri.isNotEmpty)
+                  Text(
+                    '已保存到手机 Download/QingLink',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.tiny.copyWith(color: palette.brand),
+                  ),
               ],
             ),
           ),
+          IconBtn(
+            icon: file.publicUri.isEmpty
+                ? Icons.save_alt_rounded
+                : Icons.download_done_rounded,
+            tooltip: file.publicUri.isEmpty ? '保存到手机' : '另存到手机',
+            onPressed: onSave,
+          ),
+          const SizedBox(width: AppSpacing.xs),
           IconBtn(
             icon: Icons.delete_outline_rounded,
             tooltip: '删除',

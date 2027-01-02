@@ -57,6 +57,9 @@ dependencies:
   # builtInKotlin=false 下插件注册类缺失），v8.0.7 硬编码 compileSdk 34 会
   # 触发 flutter_plugin_android_lifecycle 2.0.35 的 checkReleaseAarMetadata 失败。
   file_picker: ^13.6.3
+  # 应用内打开 PS5 Web 管理面板：让面板的「选择文件」能直接上传应用私有目录中的已下载 payload。
+  webview_flutter: ^4.14.1
+  webview_flutter_android: ^4.14.1
 
 dev_dependencies:
   flutter_test:

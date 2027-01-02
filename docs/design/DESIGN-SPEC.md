@@ -142,27 +142,29 @@ docs/design/
 | S13 | 按键与信号 | `S13-keys-signals-{dark,light}.png` | `screens/ir/ir_command_screen.dart` |
 | S14 | 控制流程 | `S14-flows-{dark,light}.png` | `screens/ir/ir_macro_screen.dart` |
 
-### 工具模块与 PS5 工具屏（S15~S22，已实现）
+### 工具模块与 PS5 工具屏（S15~S23，已实现）
 
 产品需求见 [`../ps5-tools-prd.md`](../ps5-tools-prd.md)，视觉基线见
 [`ps5-tools-prototype.html`](ps5-tools-prototype.html)（同样遵循上表 token 与尺寸；
-`screens/S15~S22-*.png` 待从交互稿导出）。工具 Tab 为数据驱动的可扩展网格且不重复标题；
+`screens/S15~S23-*.png` 待从交互稿导出）。工具 Tab 为数据驱动的可扩展网格且不重复标题；
 「仓库与下载」「仓库配置」「Release 文件列表」是通用 GitHub 能力，不属于 PS5，默认只展示
 最新 Release、可切换历史版本，下载进入后台队列。
-PS5 功能按三级收纳，主机由用户在主机配置弹层手动填写 IP / 显示名称 / MAC 并支持
-Wake-on-LAN 唤醒（MAC 可留空，唤醒时按 IP 自动 ARP 解析，解析不到再提示手填；无扫描页），内置常用工具端口目录仅用于探测、在线才展示，
+PS5 功能按三级收纳，主机只能由局域网扫描发现并选择（UDP 9302 广播 → ARP 邻居单播 →
+同 /24 端口兜底，无手输 IP / MAC 入口），选中后支持 Wake-on-LAN 唤醒（MAC 由邻居表
+自动读取或唤醒时 ARP 解析，失败引导重新扫描）；内置常用工具端口目录仅用于探测、在线才展示，
 页面不放提示说明文案，底部 TabBar 只在一级页显示：
 
 | 屏 | 层级 | 名称 | 对应代码（`apps/mobile/lib/src/`） |
 |---|---|---|---|
 | S15 | 一级 | 工具面板（可扩展网格） | `screens/tools_tab.dart` |
-| S16 | 二级 | PS5 工具（主机配置 / 唤醒） | `screens/tools/ps5_tools_screen.dart`、`ps5_host_sheet.dart` |
+| S16 | 二级 | PS5 工具（主机摘要 / 唤醒） | `screens/tools/ps5_tools_screen.dart` |
 | S17 | 三级 | Web 管理面板 | `screens/tools/ps5_panels_screen.dart` |
 | S18 | 三级 | 仓库与下载（仓库 / 已下载 / 后台下载队列） | `screens/downloads/repo_downloads_screen.dart`、`download_tiles.dart` |
 | S19 | 三级 | 仓库配置（监控 / 可下载） | `screens/downloads/repo_config_screen.dart` |
 | S20 | 三级 | Release 文件列表（最新 / 历史切换） | `screens/downloads/repo_release_files_screen.dart`、`download_tiles.dart` |
 | S21 | 三级 | 发送 payload | `screens/tools/ps5_send_screen.dart`、`ps5_send_tiles.dart` |
 | S22 | 三级 | 离线破解网页 14.00 | `screens/tools/ps5_exploit_screen.dart`、`ps5_exploit_cards.dart` |
+| S23 | 三级 | 扫描本地主机（发现 / 选择） | `screens/tools/ps5_scan_screen.dart` |
 
 ### nsh 手柄面板（896 × 屏幕高度）
 

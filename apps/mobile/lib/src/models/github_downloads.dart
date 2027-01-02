@@ -63,6 +63,7 @@ class DownloadedFile {
     required this.sha256,
     required this.tag,
     required this.downloadedAt,
+    this.publicUri = '',
   });
 
   factory DownloadedFile.fromJson(Map<String, dynamic> json) => DownloadedFile(
@@ -72,6 +73,7 @@ class DownloadedFile {
     sha256: json['sha256'] as String? ?? '',
     tag: json['tag'] as String? ?? '',
     downloadedAt: json['downloadedAt'] as String? ?? '',
+    publicUri: json['publicUri'] as String? ?? '',
   );
 
   final String fileName;
@@ -81,8 +83,21 @@ class DownloadedFile {
   final String tag;
   final String downloadedAt;
 
+  /// 手机公共下载目录中的副本 URI（MediaStore）；空串表示尚未保存到手机存储。
+  final String publicUri;
+
   String get shortSha256 =>
       sha256.length >= 12 ? sha256.substring(0, 12) : sha256;
+
+  DownloadedFile copyWith({String? publicUri}) => DownloadedFile(
+    fileName: fileName,
+    path: path,
+    sizeBytes: sizeBytes,
+    sha256: sha256,
+    tag: tag,
+    downloadedAt: downloadedAt,
+    publicUri: publicUri ?? this.publicUri,
+  );
 
   Map<String, dynamic> toJson() => {
     'fileName': fileName,
@@ -91,6 +106,7 @@ class DownloadedFile {
     'sha256': sha256,
     'tag': tag,
     'downloadedAt': downloadedAt,
+    'publicUri': publicUri,
   };
 }
 

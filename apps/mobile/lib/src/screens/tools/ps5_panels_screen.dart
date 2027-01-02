@@ -1,13 +1,15 @@
 /// Web 管理面板页：只展示探测在线的内置常用面板与自定义入口。
 ///
-/// 内置端口目录仅供探测，不展示未在线条目；打开走系统浏览器，复制地址走剪贴板。
+/// 内置端口目录仅供探测，不展示未在线条目；打开走应用内 WebView
+/// （可直接上传已下载 payload），复制地址走剪贴板。
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../app/routes.dart';
 import '../../models/ps5_tools.dart';
 import '../../providers/ps5_tools_provider.dart';
 import '../../services/ps5_port_catalog.dart';
@@ -67,7 +69,7 @@ class _Ps5PanelsScreenState extends ConsumerState<Ps5PanelsScreen> {
               busy: _probing,
               online: online.isNotEmpty,
               title:
-                  'PS5 · ${config.hasHost ? config.selectedHostIp : '未配置主机'}',
+                  'PS5 · ${config.hasHost ? config.selectedHostIp : '未选择主机'}',
               subtitle: _statusText,
               action: SecondaryButton(
                 label: '探测',
@@ -90,6 +92,11 @@ class _Ps5PanelsScreenState extends ConsumerState<Ps5PanelsScreen> {
                       'http://${config.selectedHostIp}:$port'
                       '${ps5PanelPath(port, config)}',
                   color: palette.info,
+                  onOpen: () => _open(
+                    ps5PanelName(port, config),
+                    'http://${config.selectedHostIp}:$port'
+                    '${ps5PanelPath(port, config)}',
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.md),
               ],
@@ -138,6 +145,13 @@ class _Ps5PanelsScreenState extends ConsumerState<Ps5PanelsScreen> {
     );
     if (mounted) setState(() => _onlinePorts = null);
   }
+
+  void _open(String title, String url) {
+    final query = Uri(
+      queryParameters: {'title': title, 'url': url},
+    ).toString();
+    context.push('${AppRoutes.ps5PanelWeb}$query');
+  }
 }
 
 class _PanelCard extends StatelessWidget {
@@ -145,11 +159,13 @@ class _PanelCard extends StatelessWidget {
     required this.title,
     required this.url,
     required this.color,
+    required this.onOpen,
   });
 
   final String title;
   final String url;
   final Color color;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -195,7 +211,7 @@ class _PanelCard extends StatelessWidget {
                 child: PrimaryButton(
                   label: '打开',
                   height: 44,
-                  onPressed: () => _open(context, url),
+                  onPressed: onOpen,
                 ),
               ),
               const SizedBox(width: AppSpacing.md),
@@ -211,16 +227,6 @@ class _PanelCard extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  Future<void> _open(BuildContext context, String url) async {
-    if (!await launchUrl(
-          Uri.parse(url),
-          mode: LaunchMode.externalApplication,
-        ) &&
-        context.mounted) {
-      context.showErrorSnackBar('无法打开 $url');
-    }
   }
 
   Future<void> _copy(BuildContext context, String url) async {

@@ -1,8 +1,7 @@
 /// PS5 工具面板的状态管理。
 ///
-/// 配置、ElNino 缓存与本机 HTTP 服务均为应用本地状态，与「版本更新监控」
-/// 共享仓库和加速通道，但不依赖 PC 配对连接。主机地址与 MAC 由用户手动填写，
-/// 不再提供局域网扫描。
+/// 配置、扫描结果、ElNino 缓存与本机 HTTP 服务均为应用本地状态，与「版本更新监控」
+/// 共享仓库和加速通道，但不依赖 PC 配对连接。主机来自局域网扫描，不设手输入口。
 library;
 
 import 'dart:convert';
@@ -15,7 +14,9 @@ import '../models/release_watch.dart';
 import '../services/elnino_cache_service.dart';
 import '../services/local_static_server.dart';
 import '../services/ps5_foreground_service.dart';
+import '../services/ps5_port_catalog.dart';
 import '../services/ps5_port_probe.dart';
+import '../services/ps5_scan_service.dart';
 
 /// 配置持久化键。
 const ps5ConfigKey = 'ps5_tools_config_v1';
@@ -41,20 +42,19 @@ class Ps5ToolsConfigNotifier extends AsyncNotifier<Ps5ToolsConfig> {
     await prefs.setString(ps5ConfigKey, jsonEncode(next.toJson()));
   }
 
-  /// 保存手动填写的主机：IP、显示名与用于唤醒的 MAC（均可留空清除）。
-  Future<void> saveHost({
-    required String ip,
-    required String name,
-    required String mac,
-  }) async {
+  /// 选中扫描到的主机；新主机无 MAC 时清空旧主机的缓存 MAC。
+  Future<void> selectHost(Ps5Host host) => save(
+    (state.valueOrNull ?? const Ps5ToolsConfig()).copyWith(
+      selectedHostIp: host.ip,
+      selectedHostName: host.displayName,
+      selectedHostMac: host.mac.trim().toUpperCase(),
+    ),
+  );
+
+  /// 回写 ARP 自动解析得到的 MAC，供后续唤醒直接使用。
+  Future<void> saveMac(String mac) async {
     final current = state.valueOrNull ?? const Ps5ToolsConfig();
-    await save(
-      current.copyWith(
-        selectedHostIp: ip.trim(),
-        selectedHostName: name.trim(),
-        selectedHostMac: mac.trim().toUpperCase(),
-      ),
-    );
+    await save(current.copyWith(selectedHostMac: mac.trim().toUpperCase()));
   }
 
   /// 追加自定义面板入口。
@@ -78,6 +78,54 @@ final ps5ToolsConfigProvider =
     AsyncNotifierProvider<Ps5ToolsConfigNotifier, Ps5ToolsConfig>(
       Ps5ToolsConfigNotifier.new,
     );
+
+/// 主机扫描状态。
+class Ps5ScanState {
+  const Ps5ScanState({
+    this.scanning = false,
+    this.hosts = const [],
+    this.stage = '',
+  });
+
+  final bool scanning;
+  final List<Ps5Host> hosts;
+  final String stage;
+}
+
+/// 主机扫描状态管理器。
+class Ps5ScanNotifier extends StateNotifier<Ps5ScanState> {
+  Ps5ScanNotifier(this._ref) : super(const Ps5ScanState());
+
+  final Ref _ref;
+
+  /// 执行局域网扫描（只探常用面板端口与自定义入口端口）。
+  Future<void> scan() async {
+    if (state.scanning) return;
+    final config =
+        _ref.read(ps5ToolsConfigProvider).valueOrNull ?? const Ps5ToolsConfig();
+    state = const Ps5ScanState(scanning: true, stage: 'UDP 广播发现');
+    try {
+      final hosts = await Ps5ScanService.scan(
+        panelPorts: ps5ProbePorts(config),
+        preferredHostIp: config.selectedHostIp,
+        onStage: (stage) {
+          if (mounted) state = Ps5ScanState(scanning: true, stage: stage);
+        },
+      );
+      if (mounted) {
+        state = Ps5ScanState(scanning: false, hosts: hosts, stage: '扫描完成');
+      }
+    } catch (_) {
+      if (mounted) {
+        state = const Ps5ScanState(scanning: false, stage: '扫描失败');
+      }
+    }
+  }
+}
+
+final ps5ScanProvider = StateNotifierProvider<Ps5ScanNotifier, Ps5ScanState>(
+  Ps5ScanNotifier.new,
+);
 
 /// ElNino 缓存状态管理器。
 class Ps5CacheNotifier extends AsyncNotifier<ElNinoCacheInfo?> {

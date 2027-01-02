@@ -15,6 +15,8 @@ import '../../providers/downloaded_files_provider.dart';
 import '../../providers/release_watch_provider.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/app_dialogs.dart';
+import '../../utils/save_downloaded_file.dart';
+import '../../utils/snackbar_extension.dart';
 import '../../widgets/app_ui.dart';
 import '../common/sub_page_widgets.dart';
 import 'download_tiles.dart';
@@ -122,7 +124,11 @@ class _RepoDownloadsScreenState extends ConsumerState<RepoDownloadsScreen> {
               )
             else
               for (final file in files) ...[
-                DownloadedFileTile(file: file, onDelete: () => _delete(file)),
+                DownloadedFileTile(
+                  file: file,
+                  onSave: () => _save(file),
+                  onDelete: () => _delete(file),
+                ),
                 const SizedBox(height: AppSpacing.md),
               ],
             const SizedBox(height: AppSpacing.lg),
@@ -137,6 +143,11 @@ class _RepoDownloadsScreenState extends ConsumerState<RepoDownloadsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _save(DownloadedFile file) async {
+    final message = await saveDownloadedFileToPhone(ref: ref, file: file);
+    if (message != null && mounted) context.showSuccessSnackBar(message);
   }
 
   Future<void> _delete(DownloadedFile file) async {

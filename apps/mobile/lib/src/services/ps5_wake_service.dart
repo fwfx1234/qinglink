@@ -2,7 +2,7 @@
 ///
 /// PS5 处于待机并开启「启用网络唤醒 / 保持与互联网连接」时，网卡会监听
 /// 魔法封包；需要所选主机的 MAC 地址。未配置 MAC 时先按主机 IP 做一次
-/// 局域网 ARP 解析尝试自动补全，解析不到再提示手动填写。封包同时发往
+/// 局域网 ARP 解析尝试自动补全，解析不到再引导重新扫描主机。封包同时发往
 /// 受限广播、本机所在 /24 的定向广播与主机单播地址，提高跨网段/多层
 /// 交换机下的到达率。
 library;
@@ -22,7 +22,7 @@ class Ps5WakeOutcome {
   final bool resolved;
 }
 
-/// 未填写 MAC 且 ARP 解析失败时抛出，界面据此引导用户手动填写。
+/// 未缓存 MAC 且 ARP 解析失败时抛出，界面据此引导用户重新扫描主机。
 class Ps5MacUnresolvedException implements Exception {
   const Ps5MacUnresolvedException(this.message);
 
@@ -73,7 +73,7 @@ class Ps5WakeService {
       final detected = await Ps5ArpResolver.resolve(ip);
       if (detected == null) {
         throw const Ps5MacUnresolvedException(
-          '未能自动解析主机 MAC，请手动填写（可在路由器设备列表或 PS5 系统信息中查看）',
+          '未能自动解析主机 MAC，请重新扫描主机或确认手机与 PS5 在同一局域网',
         );
       }
       mac = detected;

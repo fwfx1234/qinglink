@@ -14,12 +14,14 @@ class Ps5SendFileTile extends StatelessWidget {
     required this.file,
     required this.selected,
     required this.onSelect,
+    required this.onSave,
     required this.onDelete,
   });
 
   final DownloadedFile file;
   final bool selected;
   final VoidCallback onSelect;
+  final VoidCallback onSave;
   final VoidCallback onDelete;
 
   @override
@@ -68,6 +70,14 @@ class Ps5SendFileTile extends StatelessWidget {
               ],
             ),
           ),
+          IconBtn(
+            icon: file.publicUri.isEmpty
+                ? Icons.save_alt_rounded
+                : Icons.download_done_rounded,
+            tooltip: file.publicUri.isEmpty ? '保存到手机' : '另存到手机',
+            onPressed: onSave,
+          ),
+          const SizedBox(width: AppSpacing.xs),
           IconBtn(
             icon: Icons.delete_outline_rounded,
             tooltip: '删除',

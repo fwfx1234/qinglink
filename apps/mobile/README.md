@@ -357,23 +357,37 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
 
 | 功能 | 路由 | 做什么 |
 | --- | --- | --- |
-| 仓库与下载 | `AppRoutes.repoDownloads` | 「仓库」标签列出可下载仓库（含进行中的后台下载队列，可取消 / 重试 / 忽略）；「已下载」标签列出手机本地文件并可删除 |
+| 仓库与下载 | `AppRoutes.repoDownloads` | 「仓库」标签列出可下载仓库（含进行中的后台下载队列，可取消 / 重试 / 忽略）；「已下载」标签列出手机本地文件，可保存到手机存储 / 另存 / 删除 |
 | 仓库配置 | `AppRoutes.repoConfig` | 添加 / 删除仓库，逐库设置「监控」「可下载」两个开关，配置检查频率与加速通道；与 `releaseWatchProvider` 共用数据 |
 | Release 文件列表 | `AppRoutes.repoReleaseFiles?repo=...` | 默认只展示最新 Release，可切换历史版本；列出全部文件（不限扩展名、同名去重），长文件名完整换行；下载走后台队列并可取消 / 重试，完成后计算 SHA-256 |
-| PS5 工具（二级） | `AppRoutes.ps5Tools` | 主机配置卡（IP / 名称 / MAC）+「唤醒 PS5」主按钮 + Web 面板 / 发送 payload / 离线破解入口 + 端口配置 |
-| Web 管理面板 | `AppRoutes.ps5Panels` | 只展示探测在线的面板（内置目录命名 + 自定义入口），浏览器打开、复制地址；已配置主机时进入页面自动探测 |
+| PS5 工具（二级） | `AppRoutes.ps5Tools` | 主机摘要卡（点击打开扫描页）+「唤醒 PS5」主按钮 + Web 面板 / 发送 payload / 离线破解入口 + 端口配置 |
+| 扫描本地主机 | `AppRoutes.ps5Scan` | 自动扫描局域网 PS5（UDP 9302 广播 → ARP 邻居单播 → 同 /24 端口兜底），展示名称 / 就绪或待机 / IP / MAC / 在线面板标签，选中后写回本地配置；无手输 IP 入口 |
+| Web 管理面板 | `AppRoutes.ps5Panels` | 只展示探测在线的面板（内置目录命名 + 自定义入口），应用内 WebView 打开、复制地址；已选中主机时进入页面自动探测 |
+| 面板 WebView | `AppRoutes.ps5PanelWeb?url=...&title=...` | 应用内加载面板；Android 接管文件选择框，可直接从「已下载文件」或手机文件选取 payload 上传；加载失败兜底重试 / 系统浏览器打开 |
 | 发送 payload | `AppRoutes.ps5Send` | 单列表 + 手机文件导入，贴底「发到 elfldr」主操作 |
 | 离线破解网页 14.00 | `AppRoutes.ps5Exploit` | ElNino 整站缓存（可展开查看具体文件与大小）+ 手机本机 HTTP 服务 + Android 前台保活 + 服务态直发 `elfldr.elf`；展示局域网地址并支持配置服务端口、启停服务与后台保活提示 |
 
 关键网络与存储契约：
 
-- **主机配置与唤醒**：PS5 主机信息由用户在主机配置弹层手动填写（IP、显示名称、MAC 地址），
-  MAC 校验 `XX:XX:XX:XX:XX:XX` 格式；配置了主机 IP 主按钮即显示「唤醒 PS5」，用
-  `Ps5WakeService` 经 `utils/wake_on_lan.dart` 发送 Wake-on-LAN 魔术封包（UDP 9 端口，
-  优先发到与主机同 /24 的本机网卡）。MAC 留空时先由 `services/ps5_arp_resolver.dart`
-  按 IP 发 UDP 探测触发 ARP，并依次读取 `/proc/net/arp`、`ip neigh show`、`arp -n`
-  解析主机 MAC（成功则回写到主机配置）；三种方式都拿不到时提示手动填写并打开主机配置弹层。
-- **elfldr 直发**：`POST http://<PS5_IP>:9021/`，原始 ELF 字节，仅内存执行、不落盘；不做通用面板文件上传。
+- **主机扫描与唤醒**：PS5 主机只能从局域网扫描获得，无手输 IP / 名称 / MAC 入口。
+  `services/ps5_scan_service.dart` 依次执行：① UDP `9302` 广播 `SRCH`（255.255.255.255 +
+  本机各网卡 /24 定向广播，源端口 9303–9319），解析 `200` 就绪 / `620` 待机及 `host-id` /
+  `host-name` / `host-type`，并对发现主机探测面板端口；② 无结果时由 `Ps5ArpResolver.neighbors()`
+  读取本机 ARP 邻居表，对表内 IP 单播 `SRCH` 确认 PS5 并直接获得 MAC（抗 AP 隔离）；
+  ③ 仍无结果时 `Ps5PortProbe.probeSubnet` 扫同 /24 内置与自定义面板端口（邻居地址优先）。
+  选中后 `Ps5ToolsConfigNotifier.selectHost` 写回 `selectedHostIp` / `selectedHostName` /
+  `selectedHostMac`（换主机清空旧 MAC）。用 `Ps5WakeService` 经 `utils/wake_on_lan.dart`
+  发 Wake-on-LAN 魔术封包（UDP 9，优先与主机同 /24 的网卡）；MAC 为空时由
+  `Ps5ArpResolver.resolve` 按 IP 发 UDP 探测触发 ARP，依次读 `/proc/net/arp`、
+  `ip neigh show`、`arp -n` 自动解析并回写 MAC，失败提示并重新打开扫描页。
+- **elfldr 直发**：`services/ps5_payload_service.dart` 以裸 TCP `Socket.connect(<PS5_IP>, 9021)`
+  直发 ELF / PS4 SELF / PS5 SELF 原始字节（校验前 4 字节 magic，不附带任何 HTTP 头，
+  因 elfldr 不解析 HTTP），仅内存执行、不落盘；不做应用侧通用面板上传 API。
+- **应用内面板上传**：`webview_flutter` 在应用内打开 Web 面板，Android 通过
+  `AndroidWebViewController.setOnShowFileSelector` + `screens/tools/ps5_panel_file_selector.dart`
+  接管 `<input type="file">`，把应用私有 `downloads/` 中的已下载 payload 以 `file://` URI
+  交给面板自身上传逻辑（也可转系统文件选择器）；`webview_flutter_android` 开启
+  `setAllowFileAccess` / `setAllowContentAccess`，取消选择回传空列表释放回调。
 - **面板端口目录**：`services/ps5_port_catalog.dart` 内置 8084/5055/8080/8085/9090/7070/8888/9999
   等常用 Web 工具端口，仅用于探测与在线后显示名称；自定义入口同样参与探测，不命中不展示。
 - **仓库双开关**：`WatchedRepo.monitored` 控制自动检查与未读计数；`WatchedRepo.downloadable`
@@ -383,6 +397,12 @@ x86_64 模拟器装不了，需要时本地自行指定 `--target-platform`。
   离开 Release 文件页或仓库页不会中断进度；失败任务可重试，进行中任务可取消。
 - **手机文件导入**：`GithubDownloadService.importLocalFile` 把所选文件复制到应用私有目录 `downloads/`
   并计算 SHA-256，同名自动加序号，避免系统临时文件失效与覆盖已有下载。
+- **手机公共存储保存**：Release 下载与手机导入完成后，由 `PublicStorageService` 自动同步一份到
+  手机公共 `Download/QingLink/`（`DownloadedFile.publicUri` 记录 MediaStore URI）。
+  Android 10+ 走原生 `PublicStorageChannel` 的 `MediaStore.Downloads`，无需存储权限；
+  Android 9 及以下按需申请 `WRITE_EXTERNAL_STORAGE` 写公共 Download 目录并触发媒体扫描。
+  已下载文件行提供「保存到手机 / 另存到手机」：未保存时优先同步公共目录，已保存或同步失败时
+  走 `FilePicker.saveFileFromStream` 系统「另存为」自选位置，流式写入不占大内存。
 - **本机静态服务**：`LocalStaticServer` 绑定 `0.0.0.0:<端口>`（默认 8080，可在 PS5 工具与
   离线破解页配置并持久化），启动前校验端口范围（1–65535）与 `ps5_elnino_1400/index.html`
   存在，运行中改端口会先停旧服务再按新端口重启，失败回滚并提示；界面展示的地址由
@@ -483,13 +503,14 @@ S1~S14 已按设计稿逐张实现（暗/亮两套走同一套 token，切换不
 | S13 | 按键与信号 | `screens/ir/ir_command_screen.dart` |
 | S14 | 控制流程 | `screens/ir/ir_macro_screen.dart` |
 | S15 | 工具面板 | `screens/tools_tab.dart`（底部导航第 3 个 Tab，可扩展工具网格） |
-| S16 | PS5 工具 | `screens/tools/ps5_tools_screen.dart`、`ps5_host_sheet.dart` |
-| S17 | Web 管理面板 | `screens/tools/ps5_panels_screen.dart` |
+| S16 | PS5 工具 | `screens/tools/ps5_tools_screen.dart` |
+| S17 | Web 管理面板 | `screens/tools/ps5_panels_screen.dart`、`ps5_panel_web_screen.dart`、`ps5_panel_file_selector.dart` |
 | S18 | 仓库与下载（仓库 / 已下载 / 后台下载队列） | `screens/downloads/repo_downloads_screen.dart`、`download_tiles.dart` |
 | S19 | 仓库配置（监控 / 可下载） | `screens/downloads/repo_config_screen.dart` |
 | S20 | Release 文件列表（最新 / 历史切换） | `screens/downloads/repo_release_files_screen.dart`、`download_tiles.dart` |
 | S21 | 发送 payload | `screens/tools/ps5_send_screen.dart`、`ps5_send_tiles.dart` |
 | S22 | 离线破解网页 14.00 | `screens/tools/ps5_exploit_screen.dart`、`ps5_exploit_cards.dart` |
+| S23 | 扫描本地主机 | `screens/tools/ps5_scan_screen.dart` |
 
 底部导航为「首页 / 库 / 工具 / 更多」四项，「更多」页不再重复放版本更新监控入口。
 

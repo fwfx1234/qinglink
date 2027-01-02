@@ -1,7 +1,8 @@
 /// GitHub Release 任意文件下载、手机本地文件导入与本地列表持久化。
 ///
-/// 与「版本更新监控」共享仓库配置与加速通道；下载只保存到手机私有目录，
-/// 不涉及 PS5 或 PC 配对。下载采用流式写盘，逐块回报进度并支持取消；
+/// 与「版本更新监控」共享仓库配置与加速通道；下载先落到应用私有目录，
+/// 完成后自动同步一份到手机公共 `Download/QingLink/`，不涉及 PS5 或 PC 配对。
+/// 下载采用流式写盘，逐块回报进度并支持取消；
 /// 先写 `.part` 临时文件，校验 SHA-256 通过后才替换正式文件。
 library;
 
@@ -17,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/github_downloads.dart';
 import '../models/release_watch.dart';
 import 'github_accel.dart';
+import 'public_storage_service.dart';
 
 /// 下载被用户取消时抛出。
 class DownloadCancelledException implements Exception {
@@ -190,6 +192,10 @@ class GithubDownloadService {
     }
     final target = File('${dir.path}/$targetName');
     await target.writeAsBytes(bytes);
+    final saved = await PublicStorageService.saveToPhone(
+      target.path,
+      targetName,
+    );
     return DownloadedFile(
       fileName: targetName,
       path: target.path,
@@ -197,6 +203,7 @@ class GithubDownloadService {
       sha256: sha256.convert(bytes).toString(),
       tag: '',
       downloadedAt: DateTime.now().toIso8601String(),
+      publicUri: saved?.uri ?? '',
     );
   }
 
@@ -230,6 +237,10 @@ class GithubDownloadService {
         );
         if (target.existsSync()) await target.delete();
         await part.rename(target.path);
+        final saved = await PublicStorageService.saveToPhone(
+          target.path,
+          safeName,
+        );
         return DownloadedFile(
           fileName: safeName,
           path: target.path,
@@ -237,6 +248,7 @@ class GithubDownloadService {
           sha256: result.sha256,
           tag: asset.tag,
           downloadedAt: DateTime.now().toIso8601String(),
+          publicUri: saved?.uri ?? '',
         );
       } on DownloadCancelledException {
         if (part.existsSync()) {
